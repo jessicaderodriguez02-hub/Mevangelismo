@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "AuthorizedEmail": {
+      "title": "AuthorizedEmail",
+      "description": "Lista blanca de cuentas Gmail autorizadas por el Super Administrador o Administrador para acceder al sistema.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Correo Gmail normalizado en minúsculas (coincide con el ID del documento)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre del integrante del equipo."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "leader", "member"],
+          "description": "Rol asignado: super_admin, leader (Administrador) o member (Colaborador)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si la cuenta Gmail tiene acceso habilitado."
+        },
+        "invitedByUid": {
+          "type": "string",
+          "description": "UID del administrador que creó el acceso."
+        },
+        "invitedByName": {
+          "type": "string",
+          "description": "Nombre del administrador que creó el acceso."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización establecida por FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["email", "name", "role", "active", "invitedByUid", "invitedByName", "createdAt", "updatedAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Perfil de integrante autorizado del Ministerio de Evangelismo.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Nombre completo del integrante."
+        },
+        "email": {
+          "type": "string",
+          "description": "Correo Gmail asociado a la cuenta."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "leader", "member"],
+          "description": "Rol dentro del ministerio: super_admin, leader (Administrador) o member (Colaborador)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si el miembro está habilitado para acceder y recibir asignaciones."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización establecida por FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["name", "email", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Decision": {
+      "title": "Decision",
+      "description": "Registro de decisión de fe (aceptación o reconciliación) y su seguimiento pastoral.",
+      "type": "object",
+      "properties": {
+        "fullName": {
+          "type": "string",
+          "description": "Nombre completo de la persona."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Teléfono o WhatsApp de contacto."
+        },
+        "email": {
+          "type": "string",
+          "description": "Correo electrónico opcional."
+        },
+        "address": {
+          "type": "string",
+          "description": "Dirección física o colonia de residencia opcional."
+        },
+        "ageRange": {
+          "type": "string",
+          "description": "Rango de edad o grupo generacional opcional."
+        },
+        "decisionType": {
+          "type": "string",
+          "enum": ["ACCEPTANCE", "RECONCILIATION"],
+          "description": "Tipo de decisión tomada."
+        },
+        "eventOrService": {
+          "type": "string",
+          "description": "Culto, conferencia o actividad evangelística."
+        },
+        "prayerRequest": {
+          "type": "string",
+          "description": "Petición de oración u observación inicial opcional."
+        },
+        "registeredByUid": {
+          "type": "string",
+          "description": "UID del voluntario que realizó el registro."
+        },
+        "registeredByName": {
+          "type": "string",
+          "description": "Nombre del voluntario que realizó el registro."
+        },
+        "assignedToUid": {
+          "type": "string",
+          "description": "UID del encargado de seguimiento (opcional)."
+        },
+        "assignedToName": {
+          "type": "string",
+          "description": "Nombre del encargado de seguimiento (opcional)."
+        },
+        "followUpStatus": {
+          "type": "string",
+          "enum": ["NEW", "CONTACTED", "VISITED", "CONNECTED", "NO_RESPONSE"],
+          "description": "Estado actual del seguimiento."
+        },
+        "followUpNotes": {
+          "type": "array",
+          "description": "Lista acotada (máximo 30) de notas de seguimiento y discipulado."
+        },
+        "registeredAtMillis": {
+          "type": "integer",
+          "description": "Marca de tiempo exacta (epoch ms) de fecha y hora en que se registró la decisión."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de registro establecida por FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización establecida por FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "fullName",
+        "phone",
+        "decisionType",
+        "eventOrService",
+        "registeredByUid",
+        "registeredByName",
+        "followUpStatus",
+        "followUpNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/authorized_emails/{emailKey}": {
+      "schema": { "$ref": "#/entities/AuthorizedEmail" },
+      "description": "Cuentas Gmail autorizadas para acceder al sistema."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Perfiles y roles de administradores y colaboradores autorizados."
+    },
+    "/decisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/Decision" },
+      "description": "Registros de decisiones de fe y seguimiento pastoral."
+    }
+  }
+}

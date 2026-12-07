@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Red Evangelismo</string>
+    <string name="auth_title">Ministerio de Evangelismo</string>
+    <string name="auth_subtitle">Registra cada decisión de fe y acompaña con amor los primeros pasos en Cristo, incluso sin señal.</string>
+    <string name="auth_google_button">Continuar con Google</string>
+    <string name="auth_footer_note">Tus registros se sincronizan automáticamente en la nube al recuperar conexión.</string>
+    <string name="nav_register">Registrar</string>
+    <string name="nav_followup">Seguimiento</string>
+    <string name="nav_dashboard">Resumen</string>
+    <string name="nav_team">Equipo</string>
+    <string name="offline_pending_banner">Modo sin conexión · Los cambios se sincronizarán al volver la señal</string>
+    <string name="error_generic_retry">Ocurrió un problema de conexión. Intenta nuevamente.</string>
+</resources>

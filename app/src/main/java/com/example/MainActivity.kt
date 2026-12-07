@@ -1,0 +1,536 @@
+package com.example
+
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.LockPerson
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.auth.signOut
+import com.example.data.EvangelismRepository
+import com.example.data.FirestoreProvider
+import com.example.model.AccessStatus
+import com.example.model.UiState
+import com.example.ui.components.EmptyMinistryState
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.DecisionDetailScreen
+import com.example.ui.screens.FollowUpListScreen
+import com.example.ui.screens.LeaderDashboardScreen
+import com.example.ui.screens.QuickRegisterScreen
+import com.example.ui.screens.TeamManagementScreen
+import com.example.ui.theme.RedEvangelismoTheme
+import com.example.viewmodel.MinistryViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+
+private object Routes {
+    const val REGISTER = "register"
+    const val FOLLOW_UP = "follow_up"
+    const val DASHBOARD = "dashboard"
+    const val TEAM = "team"
+    const val DETAIL = "detail/{decisionId}"
+
+    fun detail(decisionId: String) = "detail/$decisionId"
+}
+
+private data class NavTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val tag: String
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        setContent {
+            RedEvangelismoTheme {
+                AppContent()
+            }
+        }
+    }
+}
+
+@Composable
+fun AppContent() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
+    } else {
+        val uid = user.uid
+        key(uid) {
+            EvangelismoShell(
+                currentUserId = uid,
+                onSignedOut = { currentUser = null }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun EvangelismoShell(
+    currentUserId: String,
+    onSignedOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: MinistryViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val db = FirestoreProvider.getDatabase(app)
+                MinistryViewModel(
+                    repository = EvangelismRepository(db),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
+    val accessStatus by viewModel.accessStatus.collectAsStateWithLifecycle()
+    val liveProfile by viewModel.liveProfileState.collectAsStateWithLifecycle()
+    val filteredDecisionsState by viewModel.filteredDecisionsState.collectAsStateWithLifecycle()
+    val allDecisionsState by viewModel.decisionsState.collectAsStateWithLifecycle()
+    val authorizedEmailsState by viewModel.authorizedEmailsState.collectAsStateWithLifecycle()
+    val teamMembersState by viewModel.teamMembersState.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val metrics by viewModel.metricsState.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(feedbackMessage) {
+        val msg = feedbackMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearFeedback()
+    }
+
+    when (val status = accessStatus) {
+        is AccessStatus.Loading -> {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Verificando autorización de tu cuenta Gmail...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        is AccessStatus.Unauthorized -> {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(24.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.widthIn(max = 480.dp)
+                    ) {
+                        EmptyMinistryState(
+                            icon = Icons.Rounded.LockPerson,
+                            title = "Acceso exclusivo del equipo",
+                            subtitle = status.reason
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                text = "Cuenta detectada: ${status.email}",
+                                style = MaterialTheme.typography.labelMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(
+                            onClick = { signOut(credentialManager, scope, onSignedOut) },
+                            modifier = Modifier.testTag("unauthorized_sign_out_button")
+                        ) {
+                            Text("Cambiar cuenta Gmail")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(onClick = { viewModel.verifyAccessAndProfile() }) {
+                            Text("Volver a verificar acceso")
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        is AccessStatus.Error -> {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+                Column(
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(24.dp)
+                ) {
+                    EmptyMinistryState(
+                        icon = Icons.Rounded.Group,
+                        title = "Error al verificar cuenta",
+                        subtitle = status.message
+                    )
+                    Button(onClick = { viewModel.verifyAccessAndProfile() }) {
+                        Text("Reintentar")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = { signOut(credentialManager, scope, onSignedOut) }) {
+                        Text("Cerrar sesión")
+                    }
+                }
+            }
+            return
+        }
+
+        is AccessStatus.Authorized -> {
+            val profile = liveProfile ?: status.profile
+            if (!profile.active) {
+                Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(24.dp)
+                    ) {
+                        EmptyMinistryState(
+                            icon = Icons.Rounded.LockPerson,
+                            title = "Acceso deshabilitado",
+                            subtitle = "Tu acceso fue suspendido por el Administrador del ministerio."
+                        )
+                        Button(onClick = { signOut(credentialManager, scope, onSignedOut) }) {
+                            Text("Cerrar sesión")
+                        }
+                    }
+                }
+                return
+            }
+
+            val role = profile.parsedRole
+            val tabs = remember(role) {
+                buildList {
+                    add(NavTab(Routes.REGISTER, "Registrar", Icons.Rounded.AddCircle, "nav_register"))
+                    add(NavTab(Routes.FOLLOW_UP, "Seguimiento", Icons.Rounded.Checklist, "nav_followup"))
+                    if (role.isAdminOrAbove) {
+                        add(NavTab(Routes.DASHBOARD, "Resumen", Icons.Rounded.Analytics, "nav_dashboard"))
+                        add(NavTab(Routes.TEAM, "Equipo", Icons.Rounded.Group, "nav_team"))
+                    }
+                }
+            }
+
+            val navController = rememberNavController()
+            val navBackStackEntry by navController.currentBackStackEntryAsState()
+            val currentRoute = navBackStackEntry?.destination?.route
+            val isDetailScreen = currentRoute?.startsWith("detail/") == true
+
+            val teamList = (teamMembersState as? UiState.Success)?.data.orEmpty()
+
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavRail = maxWidth >= 840.dp
+                val isImeVisible = WindowInsets.isImeVisible
+
+                Scaffold(
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    topBar = {
+                        if (!isDetailScreen) {
+                            TopAppBar(
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                title = {
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.app_name),
+                                            style = MaterialTheme.typography.titleLarge
+                                        )
+                                        Text(
+                                            text = "${profile.name} · ${role.labelEs}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                },
+                                actions = {
+                                    IconButton(
+                                        onClick = {
+                                            signOut(credentialManager, scope, onSignedOut)
+                                        },
+                                        modifier = Modifier.testTag("sign_out_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                            contentDescription = "Cerrar sesión"
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (!useNavRail && !isDetailScreen && !isImeVisible) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ) {
+                                tabs.forEach { tab ->
+                                    NavigationBarItem(
+                                        selected = currentRoute == tab.route,
+                                        onClick = {
+                                            navController.navigate(tab.route) {
+                                                popUpTo(Routes.REGISTER) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        icon = {
+                                            Icon(tab.icon, contentDescription = tab.label)
+                                        },
+                                        label = { Text(tab.label) },
+                                        modifier = Modifier.testTag(tab.tag)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    ) {
+                        if (useNavRail && !isDetailScreen) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                tabs.forEach { tab ->
+                                    NavigationRailItem(
+                                        selected = currentRoute == tab.route,
+                                        onClick = {
+                                            navController.navigate(tab.route) {
+                                                popUpTo(Routes.REGISTER) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) },
+                                        modifier = Modifier.testTag(tab.tag)
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = Routes.REGISTER
+                            ) {
+                                composable(Routes.REGISTER) {
+                                    QuickRegisterScreen(
+                                        isSaving = isSaving,
+                                        onSubmitDecision = { draft, onSuccess ->
+                                            viewModel.registerDecision(draft) { decisionId ->
+                                                onSuccess(decisionId)
+                                            }
+                                        },
+                                        onViewDecision = { decisionId ->
+                                            navController.navigate(Routes.detail(decisionId))
+                                        }
+                                    )
+                                }
+
+                                composable(Routes.FOLLOW_UP) {
+                                    FollowUpListScreen(
+                                        role = role,
+                                        decisionsState = filteredDecisionsState,
+                                        filters = filters,
+                                        teamMembers = teamList,
+                                        onSearchChange = viewModel::updateSearchQuery,
+                                        onSelectMemberTab = viewModel::selectMemberTab,
+                                        onTypeFilterChange = viewModel::updateTypeFilter,
+                                        onStatusFilterChange = viewModel::updateStatusFilter,
+                                        onVolunteerFilterChange = viewModel::updateVolunteerFilter,
+                                        onClearFilters = viewModel::clearFilters,
+                                        onDecisionClick = { decisionId ->
+                                            navController.navigate(Routes.detail(decisionId))
+                                        }
+                                    )
+                                }
+
+                                composable(Routes.DASHBOARD) {
+                                    LeaderDashboardScreen(
+                                        metrics = metrics,
+                                        decisionsState = allDecisionsState,
+                                        onShowFeedback = viewModel::showFeedback
+                                    )
+                                }
+
+                                composable(Routes.TEAM) {
+                                    TeamManagementScreen(
+                                        currentRole = role,
+                                        authorizedEmailsState = authorizedEmailsState,
+                                        teamUsersState = teamMembersState,
+                                        isSaving = isSaving,
+                                        onInviteMember = viewModel::inviteTeamMember,
+                                        onUpdateAccess = viewModel::updateAuthorizedAccess,
+                                        onRemoveAccess = viewModel::removeAuthorizedAccess
+                                    )
+                                }
+
+                                composable(
+                                    route = Routes.DETAIL,
+                                    arguments = listOf(navArgument("decisionId") { type = NavType.StringType })
+                                ) { entry ->
+                                    val decisionId = entry.arguments?.getString("decisionId").orEmpty()
+                                    val detailFlow = remember(decisionId) {
+                                        viewModel.observeDecisionDetail(decisionId)
+                                    }
+                                    val detailState by detailFlow.collectAsStateWithLifecycle(
+                                        initialValue = UiState.Loading
+                                    )
+
+                                    DecisionDetailScreen(
+                                        decisionState = detailState,
+                                        role = role,
+                                        currentUserId = currentUserId,
+                                        teamMembers = teamList,
+                                        isSaving = isSaving,
+                                        onBack = { navController.popBackStack() },
+                                        onStatusChange = viewModel::updateFollowUpStatus,
+                                        onUpdateDetails = viewModel::updateDecisionDetails,
+                                        onAddNote = viewModel::addFollowUpNote,
+                                        onDeleteNote = viewModel::deleteFollowUpNote,
+                                        onAssignMember = viewModel::assignDecision,
+                                        onDeleteDecision = viewModel::deleteDecision
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Red Evangelismo",
+  "description": "Aplicación para el Ministerio de Evangelismo: registro rápido de decisiones, seguimiento pastoral en tiempo real con soporte offline y métricas para líderes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

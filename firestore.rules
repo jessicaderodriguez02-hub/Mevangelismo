@@ -1,0 +1,326 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // 0. RED DE SEGURIDAD GLOBAL (Denegar por defecto cualquier ruta no declarada)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // 1. FUNCIONES AUXILIARES DE AUTENTICACIÓN, LISTA BLANCA Y ROLES
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string
+        && emailKey.size() >= 5
+        && emailKey.size() <= 160
+        && emailKey.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    // Super Administrador único e inmutable
+    function isSuperAdmin() {
+      return hasVerifiedEmail() && authEmailLower() == 'wilfredorb@gmail.com';
+    }
+
+    function inviteDocPath(emailLower) {
+      return /databases/$(database)/documents/authorized_emails/$(emailLower);
+    }
+
+    function hasActiveInvite() {
+      return hasVerifiedEmail()
+        && exists(inviteDocPath(authEmailLower()))
+        && get(inviteDocPath(authEmailLower())).data.active == true;
+    }
+
+    function inviteRole() {
+      return get(inviteDocPath(authEmailLower())).data.role;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userDocExists() {
+      return exists(userDocPath());
+    }
+
+    function userDoc() {
+      return get(userDocPath()).data;
+    }
+
+    // Super Administrador o Administrador activo con invitación vigente
+    function isActiveLeader() {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        (hasActiveInvite()
+          && userDocExists()
+          && userDoc().active == true
+          && userDoc().role in ['leader', 'super_admin'])
+      );
+    }
+
+    // Cualquier integrante autorizado (Super Admin, Administrador o Colaborador activo)
+    function isAuthorizedTeamMember() {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        (hasActiveInvite()
+          && userDocExists()
+          && userDoc().active == true
+          && userDoc().role in ['leader', 'member', 'super_admin'])
+      );
+    }
+
+    // =========================================================================
+    // 2. VALIDADORES DE ESQUEMA
+    // =========================================================================
+    function isValidInvite(data) {
+      return isValidEmailKey(data.email)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.role in ['super_admin', 'leader', 'member']
+        && data.active is bool
+        && data.invitedByUid is string && isValidId(data.invitedByUid)
+        && data.invitedByName is string && data.invitedByName.size() >= 1 && data.invitedByName.size() <= 100
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUser(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.role in ['super_admin', 'leader', 'member']
+        && data.active is bool
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDecision(data) {
+      return data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('ageRange' in data) || (data.ageRange is string && data.ageRange.size() <= 50))
+        && data.decisionType in ['ACCEPTANCE', 'RECONCILIATION']
+        && data.eventOrService is string && data.eventOrService.size() >= 2 && data.eventOrService.size() <= 100
+        && (!('prayerRequest' in data) || (data.prayerRequest is string && data.prayerRequest.size() <= 500))
+        && data.registeredByUid is string && isValidId(data.registeredByUid)
+        && data.registeredByName is string && data.registeredByName.size() >= 1 && data.registeredByName.size() <= 100
+        && (!('assignedToUid' in data) || (data.assignedToUid is string && isValidId(data.assignedToUid)))
+        && (!('assignedToName' in data) || (data.assignedToName is string && data.assignedToName.size() >= 1 && data.assignedToName.size() <= 100))
+        && (('assignedToUid' in data) == ('assignedToName' in data))
+        && data.followUpStatus in ['NEW', 'CONTACTED', 'VISITED', 'CONNECTED', 'NO_RESPONSE']
+        && data.followUpNotes is list && data.followUpNotes.size() <= 30
+        && (data.followUpNotes.size() == 0 || (
+          data.followUpNotes[0] is map
+          && data.followUpNotes[0].id is string
+          && data.followUpNotes[0].authorUid is string
+          && data.followUpNotes[0].authorName is string
+          && data.followUpNotes[0].comment is string
+          && data.followUpNotes[0].createdAtMillis is int
+        ))
+        && (!('registeredAtMillis' in data) || (data.registeredAtMillis is int && data.registeredAtMillis > 0))
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // =========================================================================
+    // 3. LISTA BLANCA DE CORREOS GMAIL AUTORIZADOS: /authorized_emails/{emailKey}
+    // =========================================================================
+    // Solo cuentas Gmail previamente creadas aquí (o el Super Admin) pueden acceder a la app.
+    match /authorized_emails/{emailKey} {
+      allow get: if isSignedIn() && isValidEmailKey(emailKey) && (
+        isSuperAdmin() ||
+        (hasVerifiedEmail() && authEmailLower() == emailKey) ||
+        (isActiveLeader() && emailKey != 'wilfredorb@gmail.com')
+      );
+
+      allow list: if isSuperAdmin() || (
+        isActiveLeader() && resource.data.role in ['leader', 'member']
+      );
+
+      allow create: if isValidEmailKey(emailKey)
+        && incoming().keys().hasAll(['email', 'name', 'role', 'active', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
+        && isValidInvite(incoming())
+        && incoming().email == emailKey
+        && incoming().invitedByUid == request.auth.uid
+        && (
+          (isSuperAdmin() && emailKey == 'wilfredorb@gmail.com' && incoming().role == 'super_admin' && incoming().active == true) ||
+          (isActiveLeader() && emailKey != 'wilfredorb@gmail.com' && incoming().role in ['leader', 'member'])
+        );
+
+      allow update: if isActiveLeader()
+        && isValidEmailKey(emailKey)
+        && emailKey != 'wilfredorb@gmail.com'
+        && isValidInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().invitedByUid == existing().invitedByUid
+        && incoming().invitedByName == existing().invitedByName
+        && incoming().role in ['leader', 'member']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+
+      allow delete: if isActiveLeader()
+        && isValidEmailKey(emailKey)
+        && emailKey != 'wilfredorb@gmail.com';
+    }
+
+    // =========================================================================
+    // 4. COLECCIÓN DE USUARIOS / EQUIPO: /users/{userId}
+    // =========================================================================
+    // Solo pueden crear su perfil los usuarios con invitación Gmail activa o el Super Admin.
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        isSuperAdmin() ||
+        (isActiveLeader() && existing().role in ['leader', 'member'])
+      );
+
+      allow list: if isSuperAdmin() || (
+        isActiveLeader() && resource.data.role in ['leader', 'member']
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && hasVerifiedEmail()
+        && incoming().keys().hasAll(['name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidUser(incoming())
+        && incoming().email.lower() == authEmailLower()
+        && incoming().active == true
+        && (
+          (isSuperAdmin() && incoming().role == 'super_admin') ||
+          (hasActiveInvite() && incoming().role == inviteRole() && incoming().role in ['leader', 'member'])
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && (
+          // El Super Admin siempre mantiene su rol 'super_admin' y active=true
+          (isSuperAdmin()
+            && request.auth.uid == userId
+            && incoming().role == 'super_admin'
+            && incoming().active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt'])) ||
+          // Líder/Admin gestiona rol y acceso de otros integrantes (nunca al Super Admin)
+          (isActiveLeader()
+            && existing().email.lower() != 'wilfredorb@gmail.com'
+            && incoming().role in ['leader', 'member']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt'])) ||
+          // Integrante autorizado sincroniza su rol desde su invitación activa o edita su nombre
+          (request.auth.uid == userId
+            && hasActiveInvite()
+            && incoming().role == inviteRole()
+            && incoming().role in ['leader', 'member']
+            && incoming().active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']))
+        );
+
+      allow delete: if isActiveLeader()
+        && isValidId(userId)
+        && existing().email.lower() != 'wilfredorb@gmail.com';
+    }
+
+    // =========================================================================
+    // 5. COLECCIÓN DE DECISIONES Y SEGUIMIENTO: /decisions/{decisionId}
+    // =========================================================================
+    // Acceso exclusivo para Super Admin, Administradores y Colaboradores autorizados.
+    match /decisions/{decisionId} {
+      allow get: if isValidId(decisionId) && isAuthorizedTeamMember() && (
+        isActiveLeader() ||
+        existing().registeredByUid == request.auth.uid ||
+        ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid)
+      );
+
+      allow list: if isActiveLeader() || (
+        (isSuperAdmin() || hasActiveInvite()) && (
+          resource.data.registeredByUid == request.auth.uid ||
+          resource.data.assignedToUid == request.auth.uid
+        )
+      );
+
+      allow create: if isValidId(decisionId)
+        && isAuthorizedTeamMember()
+        && incoming().keys().hasAll([
+          'fullName', 'phone', 'decisionType', 'eventOrService',
+          'registeredByUid', 'registeredByName', 'followUpStatus',
+          'followUpNotes', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
+          'prayerRequest', 'registeredByUid', 'registeredByName',
+          'assignedToUid', 'assignedToName', 'followUpStatus',
+          'followUpNotes', 'registeredAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && isValidDecision(incoming())
+        && incoming().registeredByUid == request.auth.uid
+        && incoming().followUpStatus == 'NEW'
+        && incoming().followUpNotes.size() == 0
+        && (
+          isActiveLeader() ||
+          (!('assignedToUid' in incoming()) || incoming().assignedToUid == request.auth.uid)
+        );
+
+      allow update: if isValidId(decisionId)
+        && isAuthorizedTeamMember()
+        && isValidDecision(incoming())
+        && incoming().keys().hasOnly([
+          'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
+          'prayerRequest', 'registeredByUid', 'registeredByName',
+          'assignedToUid', 'assignedToName', 'followUpStatus',
+          'followUpNotes', 'registeredAtMillis', 'createdAt', 'updatedAt'
+        ])
+        && incoming().registeredByUid == existing().registeredByUid
+        && incoming().registeredByName == existing().registeredByName
+        && (!('registeredAtMillis' in existing()) || incoming().registeredAtMillis == existing().registeredAtMillis)
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isActiveLeader() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
+            'prayerRequest', 'assignedToUid', 'assignedToName', 'followUpStatus',
+            'followUpNotes', 'updatedAt'
+          ])) ||
+          ((existing().registeredByUid == request.auth.uid || ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid))
+            && (existing().followUpStatus != 'CONNECTED' || incoming().followUpStatus == existing().followUpStatus)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
+              'prayerRequest', 'followUpStatus', 'followUpNotes', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(decisionId) && isActiveLeader();
+    }
+  }
+}

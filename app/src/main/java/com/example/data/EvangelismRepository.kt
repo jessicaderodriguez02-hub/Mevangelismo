@@ -1,0 +1,823 @@
+package com.example.data
+
+import com.example.model.AccessStatus
+import com.example.model.AuthorizedEmail
+import com.example.model.Decision
+import com.example.model.DecisionDraft
+import com.example.model.FollowUpNote
+import com.example.model.FollowUpStatus
+import com.example.model.SyncedCollection
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.google.android.gms.tasks.Task
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+
+/**
+ * Repositorio principal del Ministerio de Evangelismo con control estricto por lista blanca Gmail,
+ * flujos en tiempo real y soporte offline mediante Cloud Firestore.
+ */
+class EvangelismRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Debes iniciar sesión con Google para continuar.")
+    }
+
+    private suspend fun <T> Task<T>.awaitWithTimeout(
+        timeoutMs: Long,
+        operationType: OperationType,
+        path: String
+    ) {
+        addOnFailureListener { error ->
+            handleFirestoreError(error, operationType, path)
+        }
+        withTimeoutOrNull(timeoutMs) {
+            await()
+        }
+        if (isComplete && !isSuccessful) {
+            throw (exception ?: IllegalStateException("Operación fallida en $path"))
+        }
+    }
+
+    /**
+     * Verifica que la cuenta Gmail autenticada sea el Super Administrador (`wilfredorb@gmail.com`)
+     * o esté autorizada en `/authorized_emails/{emailLower}`. Solo entonces crea/sincroniza `/users/{uid}`.
+     */
+    suspend fun ensureUserProfile(user: FirebaseUser): Result<AccessStatus> {
+        val emailLower = (user.email ?: "").trim().lowercase()
+        val userPath = "$USERS_COLLECTION/${user.uid}"
+        return try {
+            if (emailLower.isBlank() || !user.isEmailVerified) {
+                return Result.success(
+                    AccessStatus.Unauthorized(
+                        email = emailLower.ifBlank { "Sin correo" },
+                        reason = "Se requiere una cuenta Gmail verificada y autorizada por el administrador."
+                    )
+                )
+            }
+
+            val isSuperAdmin = emailLower == SUPER_ADMIN_EMAIL
+
+            var expectedRole: UserRole
+            var preferredName = (user.displayName ?: emailLower.substringBefore('@')).trim()
+                .ifBlank { "Integrante" }
+                .take(100)
+
+            if (isSuperAdmin) {
+                expectedRole = UserRole.SUPER_ADMIN
+                // Mantener oculto al Super Administrador: no dejar registro en authorized_emails
+                runCatching {
+                    db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower).delete().await()
+                }
+            } else {
+                val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+                val inviteSnap = db.collection(AUTHORIZED_EMAILS_COLLECTION)
+                    .document(emailLower)
+                    .get()
+                    .await()
+
+                if (!inviteSnap.exists()) {
+                    return Result.success(
+                        AccessStatus.Unauthorized(
+                            email = emailLower,
+                            reason = "Esta cuenta Gmail no forma parte del equipo autorizado. Pide al Super Administrador o Administrador que registre tu correo."
+                        )
+                    )
+                }
+
+                val inviteActive = inviteSnap.getBoolean("active") == true
+                if (!inviteActive) {
+                    return Result.success(
+                        AccessStatus.Unauthorized(
+                            email = emailLower,
+                            reason = "Tu acceso al equipo de evangelismo está suspendido temporalmente. Contacta al Administrador."
+                        )
+                    )
+                }
+
+                val inviteRoleRaw = inviteSnap.getString("role")
+                expectedRole = if (UserRole.fromRaw(inviteRoleRaw) == UserRole.LEADER) {
+                    UserRole.LEADER
+                } else {
+                    UserRole.MEMBER
+                }
+                val invitedName = inviteSnap.getString("name")?.trim()
+                if (!invitedName.isNullOrBlank() && user.displayName.isNullOrBlank()) {
+                    preferredName = invitedName.take(100)
+                }
+            }
+
+            val docRef = db.collection(USERS_COLLECTION).document(user.uid)
+            val snapshot = docRef.get().await()
+
+            if (!snapshot.exists()) {
+                val payload = mapOf(
+                    "name" to preferredName,
+                    "email" to emailLower,
+                    "role" to expectedRole.value,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).awaitWithTimeout(8000L, OperationType.CREATE, userPath)
+
+                return Result.success(
+                    AccessStatus.Authorized(
+                        UserProfile(
+                            id = user.uid,
+                            name = preferredName,
+                            email = emailLower,
+                            role = expectedRole.value,
+                            active = true,
+                            createdAt = Timestamp.now(),
+                            updatedAt = Timestamp.now()
+                        )
+                    )
+                )
+            }
+
+            val existing = snapshot.toObject(
+                UserProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: UserProfile(
+                id = user.uid,
+                name = preferredName,
+                email = emailLower,
+                role = expectedRole.value,
+                active = true
+            )
+
+            // Si el rol cambió (ej. wilfredorb@gmail.com promovido a super_admin o invitado promovido), sincroniza
+            if (existing.role != expectedRole.value || !existing.active) {
+                docRef.update(
+                    mapOf(
+                        "role" to expectedRole.value,
+                        "active" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitWithTimeout(8000L, OperationType.UPDATE, userPath)
+
+                return Result.success(
+                    AccessStatus.Authorized(
+                        existing.copy(role = expectedRole.value, active = true)
+                    )
+                )
+            }
+
+            Result.success(AccessStatus.Authorized(existing))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, userPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        if (userId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val path = "$USERS_COLLECTION/$userId"
+        emitAll(
+            db.collection(USERS_COLLECTION).document(userId)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(userId, error, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Solo para Super Administrador / Administradores: observa la lista blanca de correos Gmail.
+     * Los Administradores estándar solo consultan roles `leader` y `member` para ocultar al Super Admin.
+     */
+    fun observeAuthorizedEmails(
+        currentUserId: String,
+        isSuperAdmin: Boolean
+    ): Flow<List<AuthorizedEmail>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val query: Query = if (isSuperAdmin) {
+            db.collection(AUTHORIZED_EMAILS_COLLECTION)
+        } else {
+            db.collection(AUTHORIZED_EMAILS_COLLECTION)
+                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.MEMBER.value))
+        }
+        emitAll(
+            query
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AuthorizedEmail::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<AuthorizedEmail> { it.parsedRole.ordinal }
+                            .thenBy { it.name.lowercase() }
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(
+                        currentUserId,
+                        error,
+                        OperationType.LIST,
+                        AUTHORIZED_EMAILS_COLLECTION
+                    )
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Solo para Super Administrador / Administradores: observa los perfiles ya registrados en `/users`.
+     * Los Administradores estándar solo consultan roles `leader` y `member` para ocultar al Super Admin.
+     */
+    fun observeTeamMembers(
+        currentUserId: String,
+        isSuperAdmin: Boolean
+    ): Flow<List<UserProfile>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val query: Query = if (isSuperAdmin) {
+            db.collection(USERS_COLLECTION)
+        } else {
+            db.collection(USERS_COLLECTION)
+                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.MEMBER.value))
+        }
+        emitAll(
+            query
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.name.lowercase() }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(currentUserId, error, OperationType.LIST, USERS_COLLECTION)
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Solo para Administradores: observa todas las decisiones de fe del ministerio en tiempo real.
+     */
+    fun observeAllDecisions(currentUserId: String): Flow<SyncedCollection<Decision>> = flow {
+        if (currentUserId.isBlank()) {
+            emit(SyncedCollection(emptyList()))
+            return@flow
+        }
+        emitAll(
+            db.collection(DECISIONS_COLLECTION)
+                .toSyncedFlow(currentUserId, DECISIONS_COLLECTION)
+        )
+    }
+
+    fun observeMyRegisteredDecisions(userId: String): Flow<SyncedCollection<Decision>> = flow {
+        if (userId.isBlank()) {
+            emit(SyncedCollection(emptyList()))
+            return@flow
+        }
+        emitAll(
+            db.collection(DECISIONS_COLLECTION)
+                .whereEqualTo("registeredByUid", userId)
+                .toSyncedFlow(userId, "$DECISIONS_COLLECTION?registeredByUid=$userId")
+        )
+    }
+
+    fun observeMyAssignedDecisions(userId: String): Flow<SyncedCollection<Decision>> = flow {
+        if (userId.isBlank()) {
+            emit(SyncedCollection(emptyList()))
+            return@flow
+        }
+        emitAll(
+            db.collection(DECISIONS_COLLECTION)
+                .whereEqualTo("assignedToUid", userId)
+                .toSyncedFlow(userId, "$DECISIONS_COLLECTION?assignedToUid=$userId")
+        )
+    }
+
+    fun observeDecisionById(decisionId: String, currentUserId: String): Flow<Decision?> = flow {
+        if (decisionId.isBlank() || currentUserId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        val path = "$DECISIONS_COLLECTION/$decisionId"
+        emitAll(
+            db.collection(DECISIONS_COLLECTION).document(decisionId)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        Decision::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(currentUserId, error, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
+
+    private fun Query.toSyncedFlow(
+        expectedUid: String,
+        pathLabel: String
+    ): Flow<SyncedCollection<Decision>> =
+        snapshots(MetadataChanges.INCLUDE)
+            .map { snapshot ->
+                val list = snapshot.toObjects(
+                    Decision::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.registrationDate?.time ?: 0L }
+                SyncedCollection(
+                    items = list,
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
+            }
+            .catch { error ->
+                logStreamErrorIfActive(expectedUid, error, OperationType.LIST, pathLabel)
+                throw error
+            }
+
+    private fun logStreamErrorIfActive(
+        expectedUid: String,
+        error: Throwable,
+        operationType: OperationType,
+        path: String
+    ) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
+        }
+    }
+
+    /**
+     * Crea o actualiza un integrante autorizado por cuenta Gmail (solo Administrador / Super Admin).
+     */
+    suspend fun inviteTeamMember(
+        name: String,
+        gmail: String,
+        role: UserRole,
+        invitedByName: String,
+        existingUserUid: String?
+    ): Result<Unit> {
+        val emailLower = gmail.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim()
+            require(cleanName.length in 2..100) {
+                "El nombre debe tener entre 2 y 100 caracteres."
+            }
+            require(GMAIL_REGEX.matches(emailLower)) {
+                "Ingresa una cuenta de correo Gmail válida (ej. nombre@gmail.com)."
+            }
+            require(emailLower != SUPER_ADMIN_EMAIL) {
+                "No es posible registrar este correo."
+            }
+            val safeRole = if (role == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
+            val cleanAuthor = invitedByName.trim().ifBlank { "Administrador" }.take(100)
+
+            val docRef = db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+            val existingSnap = docRef.get().await()
+            if (existingSnap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "role" to safeRole.value,
+                        "active" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            } else {
+                docRef.set(
+                    mapOf(
+                        "email" to emailLower,
+                        "name" to cleanName,
+                        "role" to safeRole.value,
+                        "active" to true,
+                        "invitedByUid" to uid,
+                        "invitedByName" to cleanAuthor,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitWithTimeout(2500L, OperationType.CREATE, invitePath)
+            }
+
+            if (!existingUserUid.isNullOrBlank()) {
+                db.collection(USERS_COLLECTION).document(existingUserUid)
+                    .update(
+                        mapOf(
+                            "name" to cleanName,
+                            "role" to safeRole.value,
+                            "active" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, "$USERS_COLLECTION/$existingUserUid")
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Actualiza rol o estado activo de una cuenta Gmail autorizada y su perfil si ya ingresó.
+     */
+    suspend fun updateAuthorizedAccess(
+        invite: AuthorizedEmail,
+        newRole: UserRole,
+        active: Boolean,
+        existingUserUid: String?
+    ): Result<Unit> {
+        val emailLower = invite.email.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+        return try {
+            requireUserId()
+            require(emailLower != SUPER_ADMIN_EMAIL) {
+                "No es posible modificar este acceso."
+            }
+            val safeRole = if (newRole == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
+
+            db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+                .update(
+                    mapOf(
+                        "role" to safeRole.value,
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+
+            if (!existingUserUid.isNullOrBlank()) {
+                db.collection(USERS_COLLECTION).document(existingUserUid)
+                    .update(
+                        mapOf(
+                            "role" to safeRole.value,
+                            "active" to active,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, "$USERS_COLLECTION/$existingUserUid")
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Revoca definitivamente el acceso de una cuenta Gmail del equipo.
+     */
+    suspend fun removeAuthorizedAccess(
+        emailKey: String,
+        existingUserUid: String?
+    ): Result<Unit> {
+        val cleanEmail = emailKey.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$cleanEmail"
+        return try {
+            requireUserId()
+            require(cleanEmail != SUPER_ADMIN_EMAIL) {
+                "No es posible eliminar este acceso."
+            }
+            db.collection(AUTHORIZED_EMAILS_COLLECTION).document(cleanEmail)
+                .delete()
+                .awaitWithTimeout(2500L, OperationType.DELETE, invitePath)
+
+            if (!existingUserUid.isNullOrBlank()) {
+                db.collection(USERS_COLLECTION).document(existingUserUid)
+                    .delete()
+                    .awaitWithTimeout(2500L, OperationType.DELETE, "$USERS_COLLECTION/$existingUserUid")
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun registerDecision(
+        draft: DecisionDraft,
+        registeredByName: String
+    ): Result<String> {
+        var docPath = DECISIONS_COLLECTION
+        return try {
+            val uid = requireUserId()
+            val cleanName = draft.fullName.trim()
+            val cleanPhone = draft.phone.trim()
+            val cleanEvent = draft.eventOrService.trim()
+            require(cleanName.length in 2..120) {
+                "El nombre completo debe tener entre 2 y 120 caracteres."
+            }
+            require(cleanPhone.length in 5..30) {
+                "El teléfono debe tener entre 5 y 30 caracteres."
+            }
+            require(cleanEvent.length in 2..100) {
+                "Indica el culto, conferencia o actividad (2 a 100 caracteres)."
+            }
+
+            val cleanAuthor = registeredByName.trim().ifBlank { "Integrante" }.take(100)
+            val cleanEmail = draft.email?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
+            val cleanAddress = draft.address?.trim()?.takeIf { it.isNotEmpty() }?.take(240)
+            val cleanAge = draft.ageRange?.trim()?.takeIf { it.isNotEmpty() }?.take(50)
+            val cleanPrayer = draft.prayerRequest?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+
+            val docRef = db.collection(DECISIONS_COLLECTION).document()
+            docPath = docRef.path
+
+            val recordedMillis = draft.registeredAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+
+            val payload = mutableMapOf<String, Any?>(
+                "fullName" to cleanName,
+                "phone" to cleanPhone,
+                "email" to cleanEmail,
+                "address" to cleanAddress,
+                "ageRange" to cleanAge,
+                "decisionType" to draft.decisionType.value,
+                "eventOrService" to cleanEvent,
+                "prayerRequest" to cleanPrayer,
+                "registeredByUid" to uid,
+                "registeredByName" to cleanAuthor,
+                "assignedToUid" to if (draft.selfAssign) uid else null,
+                "assignedToName" to if (draft.selfAssign) cleanAuthor else null,
+                "followUpStatus" to FollowUpStatus.NEW.value,
+                "followUpNotes" to emptyList<Map<String, Any>>(),
+                "registeredAtMillis" to recordedMillis,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            docRef.set(payload).awaitWithTimeout(2500L, OperationType.CREATE, docPath)
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFollowUpStatus(
+        decisionId: String,
+        newStatus: FollowUpStatus
+    ): Result<Unit> {
+        val docPath = "$DECISIONS_COLLECTION/$decisionId"
+        return try {
+            requireUserId()
+            require(decisionId.isNotBlank()) { "ID de decisión inválido." }
+            db.collection(DECISIONS_COLLECTION).document(decisionId)
+                .update(
+                    mapOf(
+                        "followUpStatus" to newStatus.value,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addFollowUpNote(
+        decision: Decision,
+        authorName: String,
+        comment: String
+    ): Result<Unit> {
+        val docPath = "$DECISIONS_COLLECTION/${decision.id}"
+        return try {
+            val uid = requireUserId()
+            require(decision.id.isNotBlank()) { "ID de decisión inválido." }
+            val cleanComment = comment.trim()
+            require(cleanComment.length in 2..400) {
+                "La nota debe tener entre 2 y 400 caracteres."
+            }
+            require(decision.followUpNotes.size < 30) {
+                "Se alcanzó el límite de 30 notas de seguimiento por registro."
+            }
+
+            val newNote = FollowUpNote(
+                id = UUID.randomUUID().toString().take(12),
+                authorUid = uid,
+                authorName = authorName.trim().ifBlank { "Integrante" }.take(100),
+                comment = cleanComment,
+                createdAtMillis = System.currentTimeMillis()
+            )
+            val updatedNotes = (decision.followUpNotes + newNote).map { it.toMap() }
+
+            db.collection(DECISIONS_COLLECTION).document(decision.id)
+                .update(
+                    mapOf(
+                        "followUpNotes" to updatedNotes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun assignDecision(
+        decisionId: String,
+        assignee: UserProfile?
+    ): Result<Unit> {
+        val docPath = "$DECISIONS_COLLECTION/$decisionId"
+        return try {
+            requireUserId()
+            require(decisionId.isNotBlank()) { "ID de decisión inválido." }
+            val updates = if (assignee != null) {
+                mapOf(
+                    "assignedToUid" to assignee.id,
+                    "assignedToName" to assignee.name.trim().ifBlank { assignee.email }.take(100),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            } else {
+                mapOf(
+                    "assignedToUid" to FieldValue.delete(),
+                    "assignedToName" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            db.collection(DECISIONS_COLLECTION).document(decisionId)
+                .update(updates)
+                .awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDecisionDetails(
+        decisionId: String,
+        fullName: String,
+        phone: String,
+        email: String?,
+        address: String?,
+        ageRange: String?,
+        decisionType: com.example.model.DecisionType,
+        eventOrService: String,
+        prayerRequest: String?
+    ): Result<Unit> {
+        val docPath = "$DECISIONS_COLLECTION/$decisionId"
+        return try {
+            requireUserId()
+            require(decisionId.isNotBlank()) { "ID de decisión inválido." }
+            val cleanName = fullName.trim()
+            val cleanPhone = phone.trim()
+            val cleanEvent = eventOrService.trim()
+            require(cleanName.length in 2..120) {
+                "El nombre completo debe tener entre 2 y 120 caracteres."
+            }
+            require(cleanPhone.length in 5..30) {
+                "El teléfono debe tener entre 5 y 30 caracteres."
+            }
+            require(cleanEvent.length in 2..100) {
+                "Indica el culto, conferencia o actividad (2 a 100 caracteres)."
+            }
+
+            val cleanEmail = email?.trim()?.takeIf { it.isNotEmpty() }?.take(160)
+            val cleanAddress = address?.trim()?.takeIf { it.isNotEmpty() }?.take(240)
+            val cleanAge = ageRange?.trim()?.takeIf { it.isNotEmpty() }?.take(50)
+            val cleanPrayer = prayerRequest?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+
+            val updates = mapOf(
+                "fullName" to cleanName,
+                "phone" to cleanPhone,
+                "email" to (cleanEmail ?: FieldValue.delete()),
+                "address" to (cleanAddress ?: FieldValue.delete()),
+                "ageRange" to (cleanAge ?: FieldValue.delete()),
+                "decisionType" to decisionType.value,
+                "eventOrService" to cleanEvent,
+                "prayerRequest" to (cleanPrayer ?: FieldValue.delete()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.collection(DECISIONS_COLLECTION).document(decisionId)
+                .update(updates)
+                .awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFollowUpNote(
+        decision: Decision,
+        noteId: String
+    ): Result<Unit> {
+        val docPath = "$DECISIONS_COLLECTION/${decision.id}"
+        return try {
+            requireUserId()
+            require(decision.id.isNotBlank()) { "ID de decisión inválido." }
+            val updatedNotes = decision.followUpNotes
+                .filterNot { it.id == noteId }
+                .map { it.toMap() }
+
+            db.collection(DECISIONS_COLLECTION).document(decision.id)
+                .update(
+                    mapOf(
+                        "followUpNotes" to updatedNotes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDecision(decisionId: String): Result<Unit> {
+        val docPath = "$DECISIONS_COLLECTION/$decisionId"
+        return try {
+            requireUserId()
+            require(decisionId.isNotBlank()) { "ID de decisión inválido." }
+            db.collection(DECISIONS_COLLECTION).document(decisionId)
+                .delete()
+                .awaitWithTimeout(2500L, OperationType.DELETE, docPath)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        const val USERS_COLLECTION = "users"
+        const val DECISIONS_COLLECTION = "decisions"
+        const val AUTHORIZED_EMAILS_COLLECTION = "authorized_emails"
+        const val SUPER_ADMIN_EMAIL = "wilfredorb@gmail.com"
+        private val GMAIL_REGEX = Regex("^[a-z0-9._%+\\-]+@gmail\\.com$")
+    }
+}
