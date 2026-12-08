@@ -350,6 +350,32 @@ test("Administrador gestiona decisiones, revoca acceso de colaborador y protege 
     adminDb.collection("authorized_emails").where("role", "in", ["leader", "member"]).get()
   );
 
+  // Administrador NO puede cambiar su propio rol, pero SÍ puede cambiar el rol de sus colaboradores
+  await assertFails(
+    adminDb.collection("authorized_emails").doc(ADMIN_EMAIL).update({
+      role: "member",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    adminDb.collection("users").doc(ADMIN_UID).update({
+      role: "member",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      role: "leader",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(MEMBER_A_UID).update({
+      role: "leader",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
   // Admin desactiva al colaborador -> pierde acceso inmediato
   await assertSucceeds(
     adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({

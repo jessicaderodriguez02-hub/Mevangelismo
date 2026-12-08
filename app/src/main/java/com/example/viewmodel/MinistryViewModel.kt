@@ -11,6 +11,7 @@ import com.example.model.Decision
 import com.example.model.DecisionDraft
 import com.example.model.DecisionType
 import com.example.model.FollowUpStatus
+import com.example.model.LiveDocState
 import com.example.model.MinistryMetrics
 import com.example.model.SyncedCollection
 import com.example.model.UiState
@@ -86,30 +87,113 @@ class MinistryViewModel(
         }
     }
 
+    private val liveUserDocState: StateFlow<LiveDocState<UserProfile>> =
+        _accessStatus.flatMapLatest { status ->
+            if (status is AccessStatus.Authorized) {
+                repository.observeUserProfile(currentUserId)
+                    .catch { error ->
+                        val fsError = error as? FirebaseFirestoreException
+                        if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            emit(LiveDocState.Missing)
+                        } else {
+                            emit(LiveDocState.Pending)
+                        }
+                    }
+            } else {
+                flowOf(LiveDocState.Pending)
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = LiveDocState.Pending
+        )
+
+    private val liveInviteDocState: StateFlow<LiveDocState<AuthorizedEmail>> =
+        _accessStatus.flatMapLatest { status ->
+            if (status is AccessStatus.Authorized &&
+                !status.profile.email.equals(EvangelismRepository.SUPER_ADMIN_EMAIL, ignoreCase = true)
+            ) {
+                repository.observeOwnInvite(status.profile.email, currentUserId)
+                    .catch { error ->
+                        val fsError = error as? FirebaseFirestoreException
+                        if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            emit(LiveDocState.Missing)
+                        } else {
+                            emit(LiveDocState.Pending)
+                        }
+                    }
+            } else {
+                flowOf(LiveDocState.Pending)
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = LiveDocState.Pending
+        )
+
     /**
      * Observa cambios en tiempo real al perfil autorizado (por ej. si un admin cambia su rol o lo desactiva).
      */
     val liveProfileState: StateFlow<UserProfile?> =
-        _accessStatus.flatMapLatest { status ->
-            if (status is AccessStatus.Authorized) {
-                repository.observeUserProfile(currentUserId)
-                    .catch { emit(status.profile) }
-            } else {
-                flowOf(null)
+        liveUserDocState.map { doc -> (doc as? LiveDocState.Exists)?.data }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = null
+            )
+
+    private val activeProfileFlow: StateFlow<UserProfile?> =
+        combine(_accessStatus, liveUserDocState, liveInviteDocState) { status, userDoc, inviteDoc ->
+            if (status !is AccessStatus.Authorized) return@combine null
+            val isSuper = status.profile.email.equals(
+                EvangelismRepository.SUPER_ADMIN_EMAIL,
+                ignoreCase = true
+            )
+            if (userDoc is LiveDocState.Missing) {
+                _accessStatus.value = AccessStatus.Unauthorized(
+                    email = status.profile.email,
+                    reason = "Tu perfil de acceso fue eliminado. Solicita una nueva invitación al Administrador si lo necesitas."
+                )
+                return@combine null
+            }
+            if (!isSuper) {
+                when (inviteDoc) {
+                    is LiveDocState.Missing -> {
+                        _accessStatus.value = AccessStatus.Unauthorized(
+                            email = status.profile.email,
+                            reason = "Esta cuenta Gmail ya no forma parte del equipo autorizado."
+                        )
+                        return@combine null
+                    }
+                    is LiveDocState.Exists -> {
+                        if (!inviteDoc.data.active) {
+                            _accessStatus.value = AccessStatus.Unauthorized(
+                                email = status.profile.email,
+                                reason = "Tu acceso al equipo de evangelismo fue deshabilitado por el Administrador."
+                            )
+                            return@combine null
+                        }
+                    }
+                    LiveDocState.Pending -> Unit
+                }
+            }
+            when (userDoc) {
+                is LiveDocState.Exists -> {
+                    val inviteRole = (inviteDoc as? LiveDocState.Exists)?.data?.role
+                    if (!isSuper && inviteRole != null && userDoc.data.role != inviteRole) {
+                        userDoc.data.copy(role = inviteRole)
+                    } else {
+                        userDoc.data
+                    }
+                }
+                LiveDocState.Pending -> status.profile
+                LiveDocState.Missing -> null
             }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = null
         )
-
-    private val activeProfileFlow: Flow<UserProfile?> =
-        combine(_accessStatus, liveProfileState) { status, live ->
-            when (status) {
-                is AccessStatus.Authorized -> live ?: status.profile
-                else -> null
-            }
-        }
 
     /**
      * Lista blanca de correos Gmail del equipo (solo Super Administrador y Administradores).
@@ -283,8 +367,18 @@ class MinistryViewModel(
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
+            val activeProfile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
+            val currentRole = activeProfile?.parsedRole
+            val currentEmail = activeProfile?.email?.trim()?.lowercase()
+            if (!currentEmail.isNullOrBlank() &&
+                gmail.trim().lowercase() == currentEmail &&
+                currentRole != com.example.model.UserRole.SUPER_ADMIN &&
+                role != currentRole
+            ) {
+                _feedbackMessage.value = "Por seguridad no puedes cambiar tu propio rol."
+                return@launch
+            }
             _isSaving.value = true
-            val currentRole = (liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile)?.parsedRole
             val authorLabel = if (currentRole == com.example.model.UserRole.SUPER_ADMIN) {
                 "Administración"
             } else {
@@ -314,13 +408,39 @@ class MinistryViewModel(
         existingUserUid: String?
     ) {
         viewModelScope.launch {
+            val activeProfile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
+            val currentEmail = activeProfile?.email
+            val currentRole = activeProfile?.parsedRole
+            if (!currentEmail.isNullOrBlank() &&
+                invite.email.equals(currentEmail, ignoreCase = true) &&
+                currentRole != com.example.model.UserRole.SUPER_ADMIN &&
+                newRole != invite.parsedRole
+            ) {
+                _feedbackMessage.value = "Por seguridad no puedes cambiar tu propio rol."
+                return@launch
+            }
             _isSaving.value = true
+            val isSelfDeactivating = !active &&
+                !currentEmail.isNullOrBlank() &&
+                invite.email.equals(currentEmail, ignoreCase = true)
+            if (isSelfDeactivating) {
+                _accessStatus.value = AccessStatus.Loading
+                kotlinx.coroutines.delay(100L)
+            }
             val result = repository.updateAuthorizedAccess(invite, newRole, active, existingUserUid)
             _isSaving.value = false
             result.onSuccess {
-                _feedbackMessage.value = "Permisos de ${invite.name} actualizados"
+                if (isSelfDeactivating) {
+                    _accessStatus.value = AccessStatus.Unauthorized(
+                        email = invite.email,
+                        reason = "Desactivaste tu propia cuenta de acceso. Otro Administrador deberá reactivarla."
+                    )
+                } else {
+                    _feedbackMessage.value = "Permisos de ${invite.name} actualizados"
+                }
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+                if (isSelfDeactivating) verifyAccessAndProfile()
             }
         }
     }
@@ -328,12 +448,27 @@ class MinistryViewModel(
     fun removeAuthorizedAccess(invite: AuthorizedEmail, existingUserUid: String?) {
         viewModelScope.launch {
             _isSaving.value = true
+            val currentEmail = (liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile)?.email
+            val isSelfRemoving = !currentEmail.isNullOrBlank() &&
+                invite.email.equals(currentEmail, ignoreCase = true)
+            if (isSelfRemoving) {
+                _accessStatus.value = AccessStatus.Loading
+                kotlinx.coroutines.delay(100L)
+            }
             val result = repository.removeAuthorizedAccess(invite.email, existingUserUid)
             _isSaving.value = false
             result.onSuccess {
-                _feedbackMessage.value = "Acceso revocado para ${invite.email}"
+                if (isSelfRemoving) {
+                    _accessStatus.value = AccessStatus.Unauthorized(
+                        email = invite.email,
+                        reason = "Eliminaste tu acceso del equipo autorizado. Necesitas una nueva invitación para volver a entrar."
+                    )
+                } else {
+                    _feedbackMessage.value = "Acceso revocado para ${invite.email}"
+                }
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+                if (isSelfRemoving) verifyAccessAndProfile()
             }
         }
     }
@@ -463,6 +598,9 @@ class MinistryViewModel(
     fun deleteOwnAccount(onDeleted: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
+            // Detener listeners de Firestore antes de borrar el perfil y la invitación
+            _accessStatus.value = AccessStatus.Loading
+            kotlinx.coroutines.delay(100L)
             val result = repository.deleteOwnAccount()
             _isSaving.value = false
             result.onSuccess {
@@ -470,6 +608,7 @@ class MinistryViewModel(
                 onDeleted()
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+                verifyAccessAndProfile()
             }
         }
     }

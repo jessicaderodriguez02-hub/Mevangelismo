@@ -185,6 +185,15 @@ sealed interface AccessStatus {
 }
 
 /**
+ * Estado reactivo de un documento en tiempo real para distinguir pendiente vs eliminado.
+ */
+sealed interface LiveDocState<out T> {
+    data object Pending : LiveDocState<Nothing>
+    data class Exists<T>(val data: T) : LiveDocState<T>
+    data object Missing : LiveDocState<Nothing>
+}
+
+/**
  * Estado agregado con metadatos de sincronización offline/nube de Firestore.
  */
 data class SyncedCollection<T>(

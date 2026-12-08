@@ -186,6 +186,7 @@ service cloud.firestore {
         && incoming().invitedByUid == existing().invitedByUid
         && incoming().invitedByName == existing().invitedByName
         && incoming().role in ['leader', 'member']
+        && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
 
       allow delete: if isValidEmailKey(emailKey)
@@ -237,10 +238,11 @@ service cloud.firestore {
             && incoming().role == 'super_admin'
             && incoming().active == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt'])) ||
-          // Líder/Admin gestiona rol y acceso de otros integrantes (nunca al Super Admin)
+          // Líder/Admin gestiona rol y acceso de otros integrantes (nunca al Super Admin ni su propio rol)
           (isActiveLeader()
             && existing().email.lower() != 'wilfredorb@gmail.com'
             && incoming().role in ['leader', 'member']
+            && (isSuperAdmin() || request.auth.uid != userId || incoming().role == existing().role)
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt'])) ||
           // Integrante autorizado sincroniza su rol desde su invitación activa o edita su nombre
           (request.auth.uid == userId
@@ -270,12 +272,11 @@ service cloud.firestore {
         ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid)
       );
 
-      allow list: if isActiveLeader() || (
-        (isSuperAdmin() || hasActiveInvite()) && (
-          resource.data.registeredByUid == request.auth.uid ||
-          resource.data.assignedToUid == request.auth.uid
-        )
-      );
+      allow list: if isActiveLeader();
+      allow list: if isAuthorizedTeamMember()
+        && resource.data.registeredByUid == request.auth.uid;
+      allow list: if isAuthorizedTeamMember()
+        && resource.data.assignedToUid == request.auth.uid;
 
       allow create: if isValidId(decisionId)
         && isAuthorizedTeamMember()

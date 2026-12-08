@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AssignmentInd
@@ -80,6 +81,8 @@ import com.example.ui.components.DecisionTypeBadge
 import com.example.ui.components.EditDecisionDialog
 import com.example.ui.components.EmptyMinistryState
 import com.example.ui.components.FollowUpStatusBadge
+import com.example.ui.components.WhatsAppComposerDialog
+import com.example.ui.theme.OliveSage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,6 +121,7 @@ fun DecisionDetailScreen(
     var showAssigneeMenu by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showWhatsAppDialog by remember { mutableStateOf(false) }
     var noteToDelete by remember { mutableStateOf<FollowUpNote?>(null) }
 
     Scaffold(
@@ -207,6 +211,13 @@ fun DecisionDetailScreen(
                             .padding(innerPadding)
                     )
                 } else {
+                    if (showWhatsAppDialog) {
+                        WhatsAppComposerDialog(
+                            decision = decision,
+                            onDismiss = { showWhatsAppDialog = false }
+                        )
+                    }
+
                     if (showEditDialog) {
                         EditDecisionDialog(
                             decision = decision,
@@ -355,27 +366,53 @@ fun DecisionDetailScreen(
 
                                     Spacer(modifier = Modifier.height(14.dp))
 
-                                    Button(
-                                        onClick = {
-                                            val dialIntent = Intent(
-                                                Intent.ACTION_DIAL,
-                                                Uri.parse("tel:${decision.phone}")
-                                            )
-                                            context.startActivity(dialIntent)
-                                        },
-                                        shape = MaterialTheme.shapes.medium,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("call_person_button")
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Call,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Llamar a ${decision.phone}")
+                                        Button(
+                                            onClick = {
+                                                val dialIntent = Intent(
+                                                    Intent.ACTION_DIAL,
+                                                    Uri.parse("tel:${decision.phone}")
+                                                )
+                                                runCatching { context.startActivity(dialIntent) }
+                                            },
+                                            shape = MaterialTheme.shapes.medium,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("call_person_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Call,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Llamar")
+                                        }
+
+                                        Button(
+                                            onClick = { showWhatsAppDialog = true },
+                                            shape = MaterialTheme.shapes.medium,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = OliveSage,
+                                                contentColor = MaterialTheme.colorScheme.onTertiary
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("whatsapp_person_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Chat,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("WhatsApp")
+                                        }
                                     }
 
                                     Spacer(modifier = Modifier.height(10.dp))

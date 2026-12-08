@@ -6,6 +6,7 @@ import com.example.model.Decision
 import com.example.model.DecisionDraft
 import com.example.model.FollowUpNote
 import com.example.model.FollowUpStatus
+import com.example.model.LiveDocState
 import com.example.model.SyncedCollection
 import com.example.model.UserProfile
 import com.example.model.UserRole
@@ -15,12 +16,14 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -61,6 +64,20 @@ class EvangelismRepository(
         }
     }
 
+    private suspend fun DocumentReference.getFreshPreferServer(): DocumentSnapshot {
+        return try {
+            get(Source.SERVER).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            ) {
+                get(Source.DEFAULT).await()
+            } else {
+                throw e
+            }
+        }
+    }
+
     /**
      * Verifica que la cuenta Gmail autenticada sea el Super Administrador (`wilfredorb@gmail.com`)
      * o esté autorizada en `/authorized_emails/{emailLower}`. Solo entonces crea/sincroniza `/users/{uid}`.
@@ -95,8 +112,7 @@ class EvangelismRepository(
                 val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
                 val inviteSnap = db.collection(AUTHORIZED_EMAILS_COLLECTION)
                     .document(emailLower)
-                    .get()
-                    .await()
+                    .getFreshPreferServer()
 
                 if (!inviteSnap.exists()) {
                     return Result.success(
@@ -130,7 +146,7 @@ class EvangelismRepository(
             }
 
             val docRef = db.collection(USERS_COLLECTION).document(user.uid)
-            val snapshot = docRef.get().await()
+            val snapshot = docRef.getFreshPreferServer()
 
             if (!snapshot.exists()) {
                 val payload = mapOf(
@@ -195,9 +211,9 @@ class EvangelismRepository(
         }
     }
 
-    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+    fun observeUserProfile(userId: String): Flow<LiveDocState<UserProfile>> = flow {
         if (userId.isBlank()) {
-            emit(null)
+            emit(LiveDocState.Missing)
             return@flow
         }
         val path = "$USERS_COLLECTION/$userId"
@@ -205,14 +221,49 @@ class EvangelismRepository(
             db.collection(USERS_COLLECTION).document(userId)
                 .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    if (!snapshot.exists()) null
-                    else snapshot.toObject(
-                        UserProfile::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    if (!snapshot.exists()) {
+                        LiveDocState.Missing
+                    } else {
+                        val profile = snapshot.toObject(
+                            UserProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                        if (profile != null) LiveDocState.Exists(profile) else LiveDocState.Missing
+                    }
                 }
                 .catch { error ->
                     logStreamErrorIfActive(userId, error, OperationType.GET, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeOwnInvite(
+        emailLower: String,
+        expectedUid: String
+    ): Flow<LiveDocState<AuthorizedEmail>> = flow {
+        val cleanEmail = emailLower.trim().lowercase()
+        if (cleanEmail.isBlank() || expectedUid.isBlank()) {
+            emit(LiveDocState.Missing)
+            return@flow
+        }
+        val path = "$AUTHORIZED_EMAILS_COLLECTION/$cleanEmail"
+        emitAll(
+            db.collection(AUTHORIZED_EMAILS_COLLECTION).document(cleanEmail)
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    if (!snapshot.exists()) {
+                        LiveDocState.Missing
+                    } else {
+                        val invite = snapshot.toObject(
+                            AuthorizedEmail::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                        if (invite != null) LiveDocState.Exists(invite) else LiveDocState.Missing
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(expectedUid, error, OperationType.GET, path)
                     throw error
                 }
         )
@@ -419,9 +470,16 @@ class EvangelismRepository(
             val safeRole = if (role == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
             val cleanAuthor = invitedByName.trim().ifBlank { "Administrador" }.take(100)
 
+            val actorEmail = auth.currentUser?.email?.trim()?.lowercase()
+            val isSelf = !actorEmail.isNullOrBlank() && emailLower == actorEmail && actorEmail != SUPER_ADMIN_EMAIL
+
             val docRef = db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
             val existingSnap = docRef.get().await()
             if (existingSnap.exists()) {
+                val currentStoredRole = UserRole.fromRaw(existingSnap.getString("role"))
+                require(!isSelf || safeRole == currentStoredRole) {
+                    "Por seguridad no puedes cambiar tu propio rol."
+                }
                 docRef.update(
                     mapOf(
                         "name" to cleanName,
@@ -483,20 +541,34 @@ class EvangelismRepository(
             require(emailLower != SUPER_ADMIN_EMAIL) {
                 "No es posible modificar este acceso."
             }
+            val actorEmail = auth.currentUser?.email?.trim()?.lowercase()
             val safeRole = if (newRole == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
+            val isSelf = !actorEmail.isNullOrBlank() && emailLower == actorEmail && actorEmail != SUPER_ADMIN_EMAIL
+            require(!isSelf || safeRole == invite.parsedRole) {
+                "Por seguridad no puedes cambiar tu propio rol."
+            }
 
-            db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
-                .update(
+            if (!existingUserUid.isNullOrBlank()) {
+                val batch = db.batch()
+                batch.update(
+                    db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower),
                     mapOf(
                         "role" to safeRole.value,
                         "active" to active,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
-
-            if (!existingUserUid.isNullOrBlank()) {
-                db.collection(USERS_COLLECTION).document(existingUserUid)
+                batch.update(
+                    db.collection(USERS_COLLECTION).document(existingUserUid),
+                    mapOf(
+                        "role" to safeRole.value,
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            } else {
+                db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
                     .update(
                         mapOf(
                             "role" to safeRole.value,
@@ -504,7 +576,7 @@ class EvangelismRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                    .awaitWithTimeout(2500L, OperationType.UPDATE, "$USERS_COLLECTION/$existingUserUid")
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
             }
 
             Result.success(Unit)
@@ -530,14 +602,15 @@ class EvangelismRepository(
             require(cleanEmail != SUPER_ADMIN_EMAIL) {
                 "No es posible eliminar este acceso."
             }
-            db.collection(AUTHORIZED_EMAILS_COLLECTION).document(cleanEmail)
-                .delete()
-                .awaitWithTimeout(2500L, OperationType.DELETE, invitePath)
-
             if (!existingUserUid.isNullOrBlank()) {
-                db.collection(USERS_COLLECTION).document(existingUserUid)
+                val batch = db.batch()
+                batch.delete(db.collection(AUTHORIZED_EMAILS_COLLECTION).document(cleanEmail))
+                batch.delete(db.collection(USERS_COLLECTION).document(existingUserUid))
+                batch.commit().awaitWithTimeout(2500L, OperationType.DELETE, invitePath)
+            } else {
+                db.collection(AUTHORIZED_EMAILS_COLLECTION).document(cleanEmail)
                     .delete()
-                    .awaitWithTimeout(2500L, OperationType.DELETE, "$USERS_COLLECTION/$existingUserUid")
+                    .awaitWithTimeout(2500L, OperationType.DELETE, invitePath)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

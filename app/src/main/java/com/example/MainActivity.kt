@@ -286,12 +286,17 @@ private fun EvangelismoShell(
                         OutlinedButton(onClick = { viewModel.verifyAccessAndProfile() }) {
                             Text("Volver a verificar acceso")
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         androidx.compose.material3.TextButton(
                             onClick = { legalDialogTab = LegalDocumentTab.PRIVACY },
                             modifier = Modifier.testTag("unauthorized_legal_button")
                         ) {
-                            Text("Términos y Política de Privacidad")
+                            Icon(
+                                imageVector = Icons.Rounded.Policy,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                            Text("Ver Términos y Política de Privacidad")
                         }
                     }
                 }
@@ -530,6 +535,7 @@ private fun EvangelismoShell(
                                 composable(Routes.TEAM) {
                                     TeamManagementScreen(
                                         currentRole = role,
+                                        currentUserEmail = profile.email,
                                         authorizedEmailsState = authorizedEmailsState,
                                         teamUsersState = teamMembersState,
                                         isSaving = isSaving,

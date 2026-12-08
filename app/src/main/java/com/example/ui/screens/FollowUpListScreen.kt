@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.AssignmentInd
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Event
@@ -29,9 +30,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +64,9 @@ import com.example.ui.components.DecisionTypeBadge
 import com.example.ui.components.EmptyMinistryState
 import com.example.ui.components.FollowUpStatusBadge
 import com.example.ui.components.OfflineSyncBanner
+import com.example.ui.components.WhatsAppComposerDialog
+import com.example.ui.theme.OliveSage
+import com.example.ui.theme.OliveSageContainer
 import com.example.viewmodel.DecisionFilters
 import com.example.viewmodel.MemberDecisionTab
 import java.text.SimpleDateFormat
@@ -82,6 +88,14 @@ fun FollowUpListScreen(
     modifier: Modifier = Modifier
 ) {
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
+    var decisionForWhatsApp by remember { mutableStateOf<Decision?>(null) }
+
+    decisionForWhatsApp?.let { target ->
+        WhatsAppComposerDialog(
+            decision = target,
+            onDismiss = { decisionForWhatsApp = null }
+        )
+    }
 
     Box(
         contentAlignment = Alignment.TopCenter,
@@ -210,7 +224,8 @@ fun FollowUpListScreen(
                                 DecisionListCard(
                                     decision = decision,
                                     dateFormatted = decision.registrationDate?.let { dateFormat.format(it) } ?: "Recién registrado",
-                                    onClick = { onDecisionClick(decision.id) }
+                                    onClick = { onDecisionClick(decision.id) },
+                                    onWhatsAppClick = { decisionForWhatsApp = decision }
                                 )
                             }
                         }
@@ -329,7 +344,8 @@ private fun LeaderFilterBar(
 private fun DecisionListCard(
     decision: Decision,
     dateFormatted: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onWhatsAppClick: () -> Unit
 ) {
     Card(
         onClick = onClick,
@@ -352,48 +368,74 @@ private fun DecisionListCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Text(
-                text = decision.fullName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Phone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = decision.phone,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Event,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = decision.eventOrService,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = decision.fullName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Phone,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = decision.phone,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Event,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = decision.eventOrService,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                FilledTonalIconButton(
+                    onClick = onWhatsAppClick,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = OliveSageContainer,
+                        contentColor = OliveSage
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("list_whatsapp_button_${decision.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Chat,
+                        contentDescription = "Enviar WhatsApp a ${decision.fullName}"
                     )
                 }
             }

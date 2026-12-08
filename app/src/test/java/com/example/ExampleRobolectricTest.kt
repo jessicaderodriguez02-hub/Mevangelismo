@@ -6,24 +6,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.EvangelismRepository
+import com.example.model.AuthorizedEmail
+import com.example.model.Decision
 import com.example.model.DecisionDraft
+import com.example.model.SyncedCollection
+import com.example.model.UiState
 import com.example.model.UserRole
 import com.example.ui.components.LegalDocumentTab
 import com.example.ui.components.LegalPolicyDialog
+import com.example.ui.screens.DecisionDetailScreen
+import com.example.ui.screens.FollowUpListScreen
 import com.example.ui.screens.QuickRegisterScreen
+import com.example.ui.screens.TeamManagementScreen
 import com.example.ui.theme.RedEvangelismoTheme
+import com.example.util.WhatsAppHelper
+import com.example.viewmodel.DecisionFilters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -106,5 +119,174 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("confirm_delete_own_account_button").assertIsDisplayed().performClick()
 
     assertTrue(deleteTriggered)
+  }
+
+  @Test
+  fun `admin deactivating or deleting own account shows centered loss of access warning dialog`() {
+    var deactivatedCalled = false
+    var removedCalled = false
+    val adminInvite = AuthorizedEmail(
+      email = "admin.lider@gmail.com",
+      name = "Carlos Líder",
+      role = UserRole.LEADER.value,
+      active = true
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        TeamManagementScreen(
+          currentRole = UserRole.LEADER,
+          currentUserEmail = "admin.lider@gmail.com",
+          authorizedEmailsState = UiState.Success(listOf(adminInvite)),
+          teamUsersState = UiState.Success(emptyList()),
+          isSaving = false,
+          onInviteMember = { _, _, _, _, _ -> },
+          onUpdateAccess = { _, _, active, _ -> if (!active) deactivatedCalled = true },
+          onRemoveAccess = { _, _ -> removedCalled = true }
+        )
+      }
+    }
+
+    // Pressing Deactivate switch opens centered warning dialog before mutating state
+    composeTestRule.onNodeWithTag("toggle_member_active_admin.lider@gmail.com").performClick()
+    composeTestRule.onNodeWithTag("confirm_deactivate_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText("perderás el acceso", substring = true).assertIsDisplayed()
+    assertFalse(deactivatedCalled)
+    composeTestRule.onNodeWithTag("confirm_deactivate_button").performClick()
+    assertTrue(deactivatedCalled)
+
+    // Pressing Delete icon opens centered warning dialog before revoking access
+    composeTestRule.onNodeWithTag("delete_member_admin.lider@gmail.com").performClick()
+    composeTestRule.onNodeWithTag("confirm_delete_member_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText("perderás el acceso", substring = true).assertIsDisplayed()
+    assertFalse(removedCalled)
+    composeTestRule.onNodeWithTag("confirm_delete_member_button").performClick()
+    assertTrue(removedCalled)
+  }
+
+  @Test
+  fun `admin cannot change own role but can change collaborator role`() {
+    var roleChangedEmail: String? = null
+    var roleChangedTo: UserRole? = null
+
+    val adminInvite = AuthorizedEmail(
+      email = "admin.lider@gmail.com",
+      name = "Carlos Líder",
+      role = UserRole.LEADER.value,
+      active = true
+    )
+    val collaboratorInvite = AuthorizedEmail(
+      email = "ana.colab@gmail.com",
+      name = "Ana Colaboradora",
+      role = UserRole.MEMBER.value,
+      active = true
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        TeamManagementScreen(
+          currentRole = UserRole.LEADER,
+          currentUserEmail = "admin.lider@gmail.com",
+          authorizedEmailsState = UiState.Success(listOf(adminInvite, collaboratorInvite)),
+          teamUsersState = UiState.Success(emptyList()),
+          isSaving = false,
+          onInviteMember = { _, _, _, _, _ -> },
+          onUpdateAccess = { invite, role, _, _ ->
+            roleChangedEmail = invite.email
+            roleChangedTo = role
+          },
+          onRemoveAccess = { _, _ -> }
+        )
+      }
+    }
+
+    // Admin's own role chips must be disabled with security note
+    composeTestRule.onNodeWithTag("role_chip_member_admin.lider@gmail.com").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("role_chip_leader_admin.lider@gmail.com").assertIsNotEnabled()
+    composeTestRule.onNodeWithText("Por seguridad no puedes cambiar tu propio rol.").assertIsDisplayed()
+
+    // Collaborator's role chips remain enabled and trigger role change
+    composeTestRule.onNodeWithTag("role_chip_leader_ana.colab@gmail.com")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .assertIsEnabled()
+      .performClick()
+
+    assertEquals("ana.colab@gmail.com", roleChangedEmail)
+    assertEquals(UserRole.LEADER, roleChangedTo)
+  }
+
+  @Test
+  fun `whatsapp helper normalizes numbers and opens composer from detail and list`() {
+    assertEquals("525512345678", WhatsAppHelper.normalizePhoneForWhatsApp("+52 55-1234-5678"))
+    assertEquals("50371234567", WhatsAppHelper.normalizePhoneForWhatsApp("00503 (7123)-4567"))
+    assertNull(WhatsAppHelper.normalizePhoneForWhatsApp("12345"))
+
+    val sampleDecision = Decision(
+      id = "dec_wa_1",
+      fullName = "María López",
+      phone = "+52 55 9876 5432",
+      eventOrService = "Culto Domingo"
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        FollowUpListScreen(
+          role = UserRole.MEMBER,
+          decisionsState = UiState.Success(SyncedCollection(listOf(sampleDecision))),
+          filters = DecisionFilters(),
+          teamMembers = emptyList(),
+          onSearchChange = {},
+          onSelectMemberTab = {},
+          onTypeFilterChange = {},
+          onStatusFilterChange = {},
+          onVolunteerFilterChange = {},
+          onClearFilters = {},
+          onDecisionClick = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("list_whatsapp_button_dec_wa_1")
+      .assertIsDisplayed()
+      .performClick()
+    composeTestRule.onNodeWithTag("whatsapp_composer_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("whatsapp_template_prayer").performClick()
+    composeTestRule.onNodeWithText("Seguimos orando por ti", substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `detail screen displays whatsapp button and opens composer`() {
+    val sampleDecision = Decision(
+      id = "dec_wa_2",
+      fullName = "Pedro Gómez",
+      phone = "5512345678",
+      eventOrService = "Campaña"
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        DecisionDetailScreen(
+          decisionState = UiState.Success(sampleDecision),
+          role = UserRole.LEADER,
+          currentUserId = "uid_1",
+          teamMembers = emptyList(),
+          isSaving = false,
+          onBack = {},
+          onStatusChange = { _, _ -> },
+          onUpdateDetails = { _, _, _, _, _, _, _, _, _, _ -> },
+          onAddNote = { _, _, _ -> },
+          onDeleteNote = { _, _ -> },
+          onAssignMember = { _, _ -> },
+          onDeleteDecision = { _, _ -> }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("whatsapp_person_button")
+      .assertIsDisplayed()
+      .performClick()
+    composeTestRule.onNodeWithTag("whatsapp_composer_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("confirm_send_whatsapp_button").assertIsDisplayed()
   }
 }
