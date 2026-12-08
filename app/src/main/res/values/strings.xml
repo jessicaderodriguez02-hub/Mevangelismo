@@ -10,4 +10,8 @@
     <string name="nav_team">Equipo</string>
     <string name="offline_pending_banner">Modo sin conexión · Los cambios se sincronizarán al volver la señal</string>
     <string name="error_generic_retry">Ocurrió un problema de conexión. Intenta nuevamente.</string>
+    <string name="legal_terms_title">Términos y condiciones</string>
+    <string name="legal_privacy_title">Política de privacidad y uso</string>
+    <string name="legal_deletion_title">Eliminación de datos</string>
+    <string name="auth_legal_notice">Al continuar, aceptas los Términos y Condiciones y la Política de Privacidad y Uso.</string>
 </resources>

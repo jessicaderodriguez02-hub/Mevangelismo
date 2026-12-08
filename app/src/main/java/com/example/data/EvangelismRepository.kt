@@ -813,6 +813,44 @@ class EvangelismRepository(
         }
     }
 
+    /**
+     * Elimina el perfil del usuario actual, su invitación de acceso y su cuenta de Firebase Auth
+     * (cumplimiento de política de eliminación de cuenta en Google Play).
+     */
+    suspend fun deleteOwnAccount(): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("No hay sesión activa."))
+        val emailLower = (user.email ?: "").trim().lowercase()
+        if (emailLower == SUPER_ADMIN_EMAIL) {
+            return Result.failure(
+                IllegalStateException(
+                    "La cuenta del Administrador principal no puede eliminarse desde la app para evitar dejar el ministerio sin administración."
+                )
+            )
+        }
+        return try {
+            db.collection(USERS_COLLECTION).document(user.uid)
+                .delete()
+                .awaitWithTimeout(4000L, OperationType.DELETE, "$USERS_COLLECTION/${user.uid}")
+
+            if (emailLower.isNotBlank()) {
+                runCatching {
+                    db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+                        .delete()
+                        .awaitWithTimeout(4000L, OperationType.DELETE, "$AUTHORIZED_EMAILS_COLLECTION/$emailLower")
+                }
+            }
+
+            runCatching { user.delete().await() }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "$USERS_COLLECTION/${user.uid}")
+            Result.failure(e)
+        }
+    }
+
     companion object {
         const val USERS_COLLECTION = "users"
         const val DECISIONS_COLLECTION = "decisions"

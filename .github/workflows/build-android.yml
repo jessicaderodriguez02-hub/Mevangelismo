@@ -85,3 +85,26 @@ jobs:
           name: RedEvangelismo-AAB
           path: app/build/outputs/bundle/debug/app-debug.aab
           if-no-files-found: error
+
+      - name: Compilar AAB Release para Google Play (si hay llave de subida)
+        id: release_build
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            ./gradlew :app:bundleRelease --no-daemon
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Subir AAB Release para Google Play
+        if: steps.release_build.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RedEvangelismo-PlayStore-Release-AAB
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

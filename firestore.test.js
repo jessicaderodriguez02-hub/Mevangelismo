@@ -360,4 +360,10 @@ test("Administrador gestiona decisiones, revoca acceso de colaborador y protege 
   await assertFails(
     memberDb.collection("decisions").where("registeredByUid", "==", MEMBER_A_UID).get()
   );
+
+  // Colaborador puede eliminar su propia cuenta/perfil (Google Play Data Deletion), pero nunca la de otro usuario
+  await assertSucceeds(memberDb.collection("users").doc(MEMBER_A_UID).delete());
+  await assertSucceeds(memberDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).delete());
+  await assertFails(memberDb.collection("users").doc(ADMIN_UID).delete());
+  await assertFails(memberDb.collection("users").doc(SUPER_ADMIN_UID).delete());
 });

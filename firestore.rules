@@ -188,9 +188,12 @@ service cloud.firestore {
         && incoming().role in ['leader', 'member']
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
 
-      allow delete: if isActiveLeader()
-        && isValidEmailKey(emailKey)
-        && emailKey != 'wilfredorb@gmail.com';
+      allow delete: if isValidEmailKey(emailKey)
+        && emailKey != 'wilfredorb@gmail.com'
+        && (
+          isActiveLeader() ||
+          (hasVerifiedEmail() && authEmailLower() == emailKey)
+        );
     }
 
     // =========================================================================
@@ -248,9 +251,12 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']))
         );
 
-      allow delete: if isActiveLeader()
-        && isValidId(userId)
-        && existing().email.lower() != 'wilfredorb@gmail.com';
+      allow delete: if isValidId(userId)
+        && existing().email.lower() != 'wilfredorb@gmail.com'
+        && (
+          isActiveLeader() ||
+          (isSignedIn() && request.auth.uid == userId)
+        );
     }
 
     // =========================================================================

@@ -460,6 +460,20 @@ class MinistryViewModel(
         }
     }
 
+    fun deleteOwnAccount(onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteOwnAccount()
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "Tu perfil y acceso han sido eliminados"
+                onDeleted()
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
     private fun <T> Flow<T>.toUiStateFlow(logPrefix: String): Flow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->

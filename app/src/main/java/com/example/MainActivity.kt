@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LockPerson
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,7 +83,10 @@ import com.example.data.EvangelismRepository
 import com.example.data.FirestoreProvider
 import com.example.model.AccessStatus
 import com.example.model.UiState
+import com.example.model.UserRole
 import com.example.ui.components.EmptyMinistryState
+import com.example.ui.components.LegalDocumentTab
+import com.example.ui.components.LegalPolicyDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DecisionDetailScreen
 import com.example.ui.screens.FollowUpListScreen
@@ -193,10 +197,30 @@ private fun EvangelismoShell(
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var legalDialogTab by remember { mutableStateOf<LegalDocumentTab?>(null) }
+
     LaunchedEffect(feedbackMessage) {
         val msg = feedbackMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearFeedback()
+    }
+
+    legalDialogTab?.let { activeTab ->
+        val authorizedProfile = (liveProfile ?: (accessStatus as? AccessStatus.Authorized)?.profile)
+        val isAuthorized = accessStatus is AccessStatus.Authorized
+        LegalPolicyDialog(
+            initialTab = activeTab,
+            canDeleteAccountInApp = isAuthorized,
+            isSuperAdmin = authorizedProfile?.parsedRole == UserRole.SUPER_ADMIN,
+            isSaving = isSaving,
+            onDeleteMyAccount = {
+                viewModel.deleteOwnAccount {
+                    legalDialogTab = null
+                    signOut(credentialManager, scope, onSignedOut)
+                }
+            },
+            onDismiss = { legalDialogTab = null }
+        )
     }
 
     when (val status = accessStatus) {
@@ -261,6 +285,13 @@ private fun EvangelismoShell(
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(onClick = { viewModel.verifyAccessAndProfile() }) {
                             Text("Volver a verificar acceso")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        androidx.compose.material3.TextButton(
+                            onClick = { legalDialogTab = LegalDocumentTab.PRIVACY },
+                            modifier = Modifier.testTag("unauthorized_legal_button")
+                        ) {
+                            Text("Términos y Política de Privacidad")
                         }
                     }
                 }
@@ -368,6 +399,15 @@ private fun EvangelismoShell(
                                     }
                                 },
                                 actions = {
+                                    IconButton(
+                                        onClick = { legalDialogTab = LegalDocumentTab.TERMS },
+                                        modifier = Modifier.testTag("legal_policies_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Policy,
+                                            contentDescription = "Términos y políticas de uso"
+                                        )
+                                    }
                                     IconButton(
                                         onClick = {
                                             signOut(credentialManager, scope, onSignedOut)
