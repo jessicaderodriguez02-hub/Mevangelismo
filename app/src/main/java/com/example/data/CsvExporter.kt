@@ -70,6 +70,44 @@ object CsvExporter {
         return sb.toString()
     }
 
+    fun buildFilteredReportText(report: com.example.model.FollowUpReport): String {
+        val sb = StringBuilder()
+        sb.appendLine("Reporte de Seguimiento - Red Evangelismo")
+        sb.appendLine("========================================")
+        if (report.appliedFiltersSummary.isEmpty()) {
+            sb.appendLine("Filtros: Todos los registros")
+        } else {
+            sb.appendLine("Filtros aplicados:")
+            report.appliedFiltersSummary.forEach { sb.appendLine("• $it") }
+        }
+        sb.appendLine("")
+        sb.appendLine("Resumen general (${report.totalCount} personas):")
+        sb.appendLine("• Aceptaciones: ${report.acceptancesCount}")
+        sb.appendLine("• Reconciliaciones: ${report.reconciliationsCount}")
+        sb.appendLine("• Sin encargado asignado: ${report.unassignedCount}")
+        sb.appendLine("• Con petición de oración: ${report.withPrayerRequestCount}")
+        sb.appendLine("• Sin notas de seguimiento: ${report.withoutNotesCount}")
+
+        fun appendSection(title: String, items: List<com.example.model.ReportBreakdownItem>) {
+            if (items.isNotEmpty()) {
+                sb.appendLine("")
+                sb.appendLine("$title:")
+                items.take(8).forEach { item ->
+                    sb.appendLine("• ${item.label}: ${item.count} (${item.percentage}%)")
+                }
+            }
+        }
+
+        appendSection("Por estado de seguimiento", report.byStatus)
+        appendSection("Por rango de edad", report.byAgeRange)
+        appendSection("Por encargado", report.byAssignee)
+        appendSection("Por culto o actividad", report.byEvent)
+
+        sb.appendLine("")
+        sb.appendLine("Generado el ${dateFormatter.format(Date(report.generatedAtMillis))}")
+        return sb.toString()
+    }
+
     private fun escapeCsv(value: String): String {
         val clean = value.replace("\r\n", " ").replace("\n", " ")
         return if (clean.contains(",") || clean.contains("\"") || clean.contains(";")) {

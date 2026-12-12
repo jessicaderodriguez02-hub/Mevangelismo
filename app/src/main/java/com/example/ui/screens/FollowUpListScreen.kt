@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,20 +17,25 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.rounded.AssignmentInd
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.PeopleOutline
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -38,6 +44,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -53,22 +60,28 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.AssigneeFilterMode
+import com.example.model.DatePeriodPreset
 import com.example.model.Decision
+import com.example.model.DecisionFiltering
+import com.example.model.DecisionFilters
 import com.example.model.DecisionType
+import com.example.model.FollowUpReport
 import com.example.model.FollowUpStatus
+import com.example.model.MemberDecisionTab
 import com.example.model.SyncedCollection
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.example.ui.components.DecisionTypeBadge
 import com.example.ui.components.EmptyMinistryState
+import com.example.ui.components.FollowUpFilterSheet
+import com.example.ui.components.FollowUpReportDialog
 import com.example.ui.components.FollowUpStatusBadge
 import com.example.ui.components.OfflineSyncBanner
 import com.example.ui.components.WhatsAppComposerDialog
 import com.example.ui.theme.OliveSage
 import com.example.ui.theme.OliveSageContainer
-import com.example.viewmodel.DecisionFilters
-import com.example.viewmodel.MemberDecisionTab
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -85,15 +98,71 @@ fun FollowUpListScreen(
     onVolunteerFilterChange: (String?) -> Unit,
     onClearFilters: () -> Unit,
     onDecisionClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    unfilteredDecisions: List<Decision> = emptyList(),
+    availableEvents: List<String> = emptyList(),
+    followUpReport: FollowUpReport? = null,
+    onFiltersChange: ((DecisionFilters) -> Unit)? = null,
+    onShowFeedback: (String) -> Unit = {}
 ) {
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
     var decisionForWhatsApp by remember { mutableStateOf<Decision?>(null) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
+
+    val filteredItems = (decisionsState as? UiState.Success)?.data?.items.orEmpty()
+    val effectiveSourceDecisions = remember(unfilteredDecisions, filteredItems) {
+        if (unfilteredDecisions.isNotEmpty()) unfilteredDecisions else filteredItems
+    }
+    val effectiveEvents = remember(availableEvents, effectiveSourceDecisions) {
+        if (availableEvents.isNotEmpty()) {
+            availableEvents
+        } else {
+            effectiveSourceDecisions
+                .mapNotNull { it.eventOrService.trim().takeIf(String::isNotEmpty) }
+                .distinct()
+                .sorted()
+        }
+    }
 
     decisionForWhatsApp?.let { target ->
         WhatsAppComposerDialog(
             decision = target,
             onDismiss = { decisionForWhatsApp = null }
+        )
+    }
+
+    if (showFilterSheet) {
+        FollowUpFilterSheet(
+            initialFilters = filters,
+            role = role,
+            teamMembers = teamMembers,
+            availableEvents = effectiveEvents,
+            sourceDecisions = effectiveSourceDecisions,
+            onApply = { updated ->
+                if (onFiltersChange != null) {
+                    onFiltersChange(updated)
+                } else {
+                    onSearchChange(updated.searchQuery)
+                    onTypeFilterChange(updated.selectedTypes.firstOrNull())
+                    onStatusFilterChange(updated.selectedStatuses.firstOrNull())
+                    onVolunteerFilterChange(updated.assigneeUid)
+                }
+                showFilterSheet = false
+            },
+            onDismiss = { showFilterSheet = false }
+        )
+    }
+
+    if (showReportDialog) {
+        val activeReport = remember(followUpReport, filteredItems, filters, teamMembers) {
+            followUpReport ?: DecisionFiltering.buildReport(filteredItems, filters, teamMembers)
+        }
+        FollowUpReportDialog(
+            report = activeReport,
+            filteredDecisions = filteredItems,
+            onShowFeedback = onShowFeedback,
+            onDismiss = { showReportDialog = false }
         )
     }
 
@@ -135,6 +204,7 @@ fun FollowUpListScreen(
             }
 
             Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -142,7 +212,7 @@ fun FollowUpListScreen(
                 OutlinedTextField(
                     value = filters.searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = { Text("Buscar por nombre, teléfono o culto...") },
+                    placeholder = { Text("Buscar por nombre, teléfono, culto o encargado...") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = "Buscar")
                     },
@@ -160,16 +230,225 @@ fun FollowUpListScreen(
                         .testTag("followup_search_input")
                 )
 
-                if (role.isAdminOrAbove) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LeaderFilterBar(
-                        filters = filters,
-                        teamMembers = teamMembers,
-                        onTypeFilterChange = onTypeFilterChange,
-                        onStatusFilterChange = onStatusFilterChange,
-                        onVolunteerFilterChange = onVolunteerFilterChange,
-                        onClearFilters = onClearFilters
-                    )
+                // Barra de herramientas: Filtros avanzados (fechas, edades, encargados...) y Reporte
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { showFilterSheet = true },
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(
+                            1.dp,
+                            if (filters.hasAnyActiveFilter)
+                                MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_filters_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Filtros",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                        if (filters.activeFilterCount > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ) {
+                                Text(filters.activeFilterCount.toString())
+                            }
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = { showReportDialog = true },
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_report_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Assessment,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Reporte",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Chips rápidos de acceso directo
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        FilterChip(
+                            selected = filters.datePeriod != DatePeriodPreset.ALL,
+                            onClick = { showFilterSheet = true },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.CalendarMonth,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (filters.datePeriod == DatePeriodPreset.ALL) "Fechas"
+                                    else DecisionFiltering.formatDatePeriodLabel(filters)
+                                )
+                            },
+                            modifier = Modifier.testTag("quick_date_filter_chip")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = filters.selectedAgeRanges.isNotEmpty(),
+                            onClick = { showFilterSheet = true },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Cake,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (filters.selectedAgeRanges.isEmpty()) "Edades"
+                                    else "Edades (${filters.selectedAgeRanges.size})"
+                                )
+                            },
+                            modifier = Modifier.testTag("quick_age_filter_chip")
+                        )
+                    }
+                    if (role.isAdminOrAbove) {
+                        item {
+                            val isUnassigned = filters.assigneeMode == AssigneeFilterMode.UNASSIGNED
+                            FilterChip(
+                                selected = isUnassigned,
+                                onClick = {
+                                    val nextMode = if (isUnassigned) AssigneeFilterMode.ALL else AssigneeFilterMode.UNASSIGNED
+                                    if (onFiltersChange != null) {
+                                        onFiltersChange(filters.copy(assigneeMode = nextMode, assigneeUid = null))
+                                    } else {
+                                        onVolunteerFilterChange(null)
+                                    }
+                                },
+                                label = { Text("Sin encargado") },
+                                modifier = Modifier.testTag("quick_unassigned_chip")
+                            )
+                        }
+                    }
+                    items(DecisionType.entries) { type ->
+                        val selected = type in filters.selectedTypes
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                if (onFiltersChange != null) {
+                                    val next = filters.selectedTypes.toMutableSet().apply {
+                                        if (!add(type)) remove(type)
+                                    }
+                                    onFiltersChange(filters.copy(selectedTypes = next))
+                                } else {
+                                    onTypeFilterChange(if (selected) null else type)
+                                }
+                            },
+                            label = { Text(type.labelEs) }
+                        )
+                    }
+                    items(FollowUpStatus.entries) { status ->
+                        val selected = status in filters.selectedStatuses
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                if (onFiltersChange != null) {
+                                    val next = filters.selectedStatuses.toMutableSet().apply {
+                                        if (!add(status)) remove(status)
+                                    }
+                                    onFiltersChange(filters.copy(selectedStatuses = next))
+                                } else {
+                                    onStatusFilterChange(if (selected) null else status)
+                                }
+                            },
+                            label = { Text(status.labelEs) }
+                        )
+                    }
+                }
+
+                // Resumen de filtros activos y conteo de resultados
+                if (decisionsState is UiState.Success) {
+                    val activeDescriptions = remember(filters, teamMembers) {
+                        DecisionFiltering.describeFilters(filters, teamMembers)
+                    }
+                    val totalBase = effectiveSourceDecisions.size
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (filters.hasAnyActiveFilter && totalBase > 0) {
+                                "Mostrando ${filteredItems.size} de $totalBase registros"
+                            } else {
+                                "${filteredItems.size} registros en lista"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("followup_results_count")
+                        )
+                        if (filters.hasAnyActiveFilter) {
+                            TextButton(
+                                onClick = onClearFilters,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("clear_all_filters_button")
+                            ) {
+                                Text("Limpiar filtros")
+                            }
+                        }
+                    }
+
+                    if (activeDescriptions.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(activeDescriptions) { summaryTag ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    onClick = { showFilterSheet = true }
+                                ) {
+                                    Text(
+                                        text = summaryTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -197,13 +476,15 @@ fun FollowUpListScreen(
                     if (items.isEmpty()) {
                         EmptyMinistryState(
                             icon = Icons.Rounded.PeopleOutline,
-                            title = if (!role.isAdminOrAbove) {
+                            title = if (filters.hasAnyActiveFilter) {
+                                "No hay registros que coincidan"
+                            } else if (!role.isAdminOrAbove) {
                                 "Sin registros en \"${filters.memberTab.labelEs}\""
                             } else {
-                                "No hay registros que coincidan"
+                                "No hay registros todavía"
                             },
-                            subtitle = if (filters.searchQuery.isNotBlank() || filters.decisionType != null || filters.followUpStatus != null) {
-                                "Prueba ajustando o limpiando los filtros de búsqueda."
+                            subtitle = if (filters.hasAnyActiveFilter) {
+                                "Prueba ajustando fechas, edades, encargado o limpiando los filtros."
                             } else {
                                 "Las decisiones registradas aparecerán aquí en tiempo real."
                             },
@@ -230,110 +511,6 @@ fun FollowUpListScreen(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LeaderFilterBar(
-    filters: DecisionFilters,
-    teamMembers: List<UserProfile>,
-    onTypeFilterChange: (DecisionType?) -> Unit,
-    onStatusFilterChange: (FollowUpStatus?) -> Unit,
-    onVolunteerFilterChange: (String?) -> Unit,
-    onClearFilters: () -> Unit
-) {
-    var showVolunteerMenu by remember { mutableStateOf(false) }
-    val selectedVolunteerName = teamMembers.firstOrNull { it.id == filters.volunteerUid }?.name
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                FilterChip(
-                    selected = filters.decisionType == DecisionType.ACCEPTANCE,
-                    onClick = {
-                        onTypeFilterChange(
-                            if (filters.decisionType == DecisionType.ACCEPTANCE) null
-                            else DecisionType.ACCEPTANCE
-                        )
-                    },
-                    label = { Text("Aceptación") }
-                )
-            }
-            item {
-                FilterChip(
-                    selected = filters.decisionType == DecisionType.RECONCILIATION,
-                    onClick = {
-                        onTypeFilterChange(
-                            if (filters.decisionType == DecisionType.RECONCILIATION) null
-                            else DecisionType.RECONCILIATION
-                        )
-                    },
-                    label = { Text("Reconciliación") }
-                )
-            }
-            items(FollowUpStatus.entries) { status ->
-                FilterChip(
-                    selected = filters.followUpStatus == status,
-                    onClick = {
-                        onStatusFilterChange(
-                            if (filters.followUpStatus == status) null else status
-                        )
-                    },
-                    label = { Text(status.labelEs) }
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Box {
-                OutlinedButton(
-                    onClick = { showVolunteerMenu = true },
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Icon(
-                        Icons.Rounded.AssignmentInd,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = selectedVolunteerName?.let { "Voluntario: $it" } ?: "Todos los voluntarios",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-                DropdownMenu(
-                    expanded = showVolunteerMenu,
-                    onDismissRequest = { showVolunteerMenu = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Todos los voluntarios") },
-                        onClick = {
-                            onVolunteerFilterChange(null)
-                            showVolunteerMenu = false
-                        }
-                    )
-                    teamMembers.forEach { member ->
-                        DropdownMenuItem(
-                            text = { Text(member.name) },
-                            onClick = {
-                                onVolunteerFilterChange(member.id)
-                                showVolunteerMenu = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (filters.decisionType != null || filters.followUpStatus != null || filters.volunteerUid != null || filters.searchQuery.isNotBlank()) {
-                TextButton(onClick = onClearFilters) {
-                    Text("Limpiar filtros")
                 }
             }
         }
@@ -416,6 +593,24 @@ private fun DecisionListCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (!decision.ageRange.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cake,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = decision.ageRange,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
                             )
                         }
                     }

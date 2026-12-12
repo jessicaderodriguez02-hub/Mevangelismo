@@ -6,12 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.EvangelismRepository
 import com.example.data.toFriendlySpanishError
 import com.example.model.AccessStatus
+import com.example.model.AssigneeFilterMode
 import com.example.model.AuthorizedEmail
 import com.example.model.Decision
 import com.example.model.DecisionDraft
+import com.example.model.DecisionFiltering
+import com.example.model.DecisionFilters
 import com.example.model.DecisionType
+import com.example.model.FollowUpReport
 import com.example.model.FollowUpStatus
 import com.example.model.LiveDocState
+import com.example.model.MemberDecisionTab
 import com.example.model.MinistryMetrics
 import com.example.model.SyncedCollection
 import com.example.model.UiState
@@ -33,19 +38,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-enum class MemberDecisionTab(val labelEs: String) {
-    ASSIGNED("Mis asignados"),
-    REGISTERED("Registrados por mí")
-}
-
-data class DecisionFilters(
-    val searchQuery: String = "",
-    val decisionType: DecisionType? = null,
-    val followUpStatus: FollowUpStatus? = null,
-    val volunteerUid: String? = null,
-    val memberTab: MemberDecisionTab = MemberDecisionTab.ASSIGNED
-)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MinistryViewModel(
@@ -262,21 +254,7 @@ class MinistryViewModel(
                 is UiState.Loading -> UiState.Loading
                 is UiState.Error -> state
                 is UiState.Success -> {
-                    val query = f.searchQuery.trim().lowercase()
-                    val filtered = state.data.items.filter { d ->
-                        val matchesQuery = query.isEmpty() ||
-                            d.fullName.lowercase().contains(query) ||
-                            d.phone.lowercase().contains(query) ||
-                            d.address.orEmpty().lowercase().contains(query) ||
-                            d.eventOrService.lowercase().contains(query)
-                        val matchesType = f.decisionType == null ||
-                            d.parsedDecisionType == f.decisionType
-                        val matchesStatus = f.followUpStatus == null ||
-                            d.parsedStatus == f.followUpStatus
-                        val matchesVolunteer = f.volunteerUid == null ||
-                            d.registeredByUid == f.volunteerUid
-                        matchesQuery && matchesType && matchesStatus && matchesVolunteer
-                    }
+                    val filtered = DecisionFiltering.filterAndSort(state.data.items, f)
                     UiState.Success(state.data.copy(items = filtered))
                 }
             }
@@ -284,6 +262,39 @@ class MinistryViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
+        )
+
+    val totalDecisionsCountState: StateFlow<Int> =
+        decisionsState.map { state ->
+            (state as? UiState.Success)?.data?.items?.size ?: 0
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = 0
+        )
+
+    val availableEventsState: StateFlow<List<String>> =
+        decisionsState.map { state ->
+            (state as? UiState.Success)?.data?.items
+                ?.mapNotNull { it.eventOrService.trim().takeIf(String::isNotEmpty) }
+                ?.distinct()
+                ?.sorted()
+                .orEmpty()
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val followUpReportState: StateFlow<FollowUpReport> =
+        combine(filteredDecisionsState, _filters, teamMembersState) { filteredState, f, membersState ->
+            val filteredItems = (filteredState as? UiState.Success)?.data?.items.orEmpty()
+            val members = (membersState as? UiState.Success)?.data.orEmpty()
+            DecisionFiltering.buildReport(filteredItems, f, members)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = DecisionFiltering.buildReport(emptyList(), DecisionFilters(), emptyList())
         )
 
     val metricsState: StateFlow<MinistryMetrics> =
@@ -325,16 +336,27 @@ class MinistryViewModel(
         _filters.value = _filters.value.copy(searchQuery = query)
     }
 
+    fun updateFilters(newFilters: DecisionFilters) {
+        _filters.value = newFilters.copy(memberTab = _filters.value.memberTab)
+    }
+
     fun updateTypeFilter(type: DecisionType?) {
-        _filters.value = _filters.value.copy(decisionType = type)
+        _filters.value = _filters.value.copy(
+            selectedTypes = if (type == null) emptySet() else setOf(type)
+        )
     }
 
     fun updateStatusFilter(status: FollowUpStatus?) {
-        _filters.value = _filters.value.copy(followUpStatus = status)
+        _filters.value = _filters.value.copy(
+            selectedStatuses = if (status == null) emptySet() else setOf(status)
+        )
     }
 
     fun updateVolunteerFilter(uid: String?) {
-        _filters.value = _filters.value.copy(volunteerUid = uid)
+        _filters.value = _filters.value.copy(
+            assigneeMode = if (uid.isNullOrBlank()) AssigneeFilterMode.ALL else AssigneeFilterMode.SPECIFIC,
+            assigneeUid = uid
+        )
     }
 
     fun selectMemberTab(tab: MemberDecisionTab) {

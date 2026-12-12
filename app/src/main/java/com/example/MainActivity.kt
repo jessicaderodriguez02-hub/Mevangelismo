@@ -189,6 +189,8 @@ private fun EvangelismoShell(
     val liveProfile by viewModel.liveProfileState.collectAsStateWithLifecycle()
     val filteredDecisionsState by viewModel.filteredDecisionsState.collectAsStateWithLifecycle()
     val allDecisionsState by viewModel.decisionsState.collectAsStateWithLifecycle()
+    val availableEvents by viewModel.availableEventsState.collectAsStateWithLifecycle()
+    val followUpReport by viewModel.followUpReportState.collectAsStateWithLifecycle()
     val authorizedEmailsState by viewModel.authorizedEmailsState.collectAsStateWithLifecycle()
     val teamMembersState by viewModel.teamMembersState.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
@@ -512,12 +514,17 @@ private fun EvangelismoShell(
                                         decisionsState = filteredDecisionsState,
                                         filters = filters,
                                         teamMembers = teamList,
+                                        unfilteredDecisions = (allDecisionsState as? UiState.Success)?.data?.items.orEmpty(),
+                                        availableEvents = availableEvents,
+                                        followUpReport = followUpReport,
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectMemberTab = viewModel::selectMemberTab,
                                         onTypeFilterChange = viewModel::updateTypeFilter,
                                         onStatusFilterChange = viewModel::updateStatusFilter,
                                         onVolunteerFilterChange = viewModel::updateVolunteerFilter,
+                                        onFiltersChange = viewModel::updateFilters,
                                         onClearFilters = viewModel::clearFilters,
+                                        onShowFeedback = viewModel::showFeedback,
                                         onDecisionClick = { decisionId ->
                                             navController.navigate(Routes.detail(decisionId))
                                         }

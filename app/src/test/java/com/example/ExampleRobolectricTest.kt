@@ -31,7 +31,7 @@ import com.example.ui.screens.QuickRegisterScreen
 import com.example.ui.screens.TeamManagementScreen
 import com.example.ui.theme.RedEvangelismoTheme
 import com.example.util.WhatsAppHelper
-import com.example.viewmodel.DecisionFilters
+import com.example.model.DecisionFilters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -288,5 +288,72 @@ class ExampleRobolectricTest {
       .performClick()
     composeTestRule.onNodeWithTag("whatsapp_composer_dialog").assertIsDisplayed()
     composeTestRule.onNodeWithTag("confirm_send_whatsapp_button").assertIsDisplayed()
+  }
+
+  @Test
+  fun `follow up screen opens advanced filters and filtered report dialog`() {
+    var updatedFilters: DecisionFilters? = null
+    val sampleDecisions = listOf(
+      Decision(
+        id = "dec_f1",
+        fullName = "Sofía Joven",
+        phone = "5511112222",
+        ageRange = "Joven (13-25)",
+        eventOrService = "Culto Domingo AM",
+        assignedToUid = null,
+        assignedToName = null,
+        registeredAtMillis = System.currentTimeMillis()
+      ),
+      Decision(
+        id = "dec_f2",
+        fullName = "Mateo Mayor",
+        phone = "5599998888",
+        ageRange = "Mayor (60+)",
+        eventOrService = "Evangelismo Calle",
+        assignedToUid = "u_admin",
+        assignedToName = "Líder",
+        registeredAtMillis = System.currentTimeMillis()
+      )
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        FollowUpListScreen(
+          role = UserRole.LEADER,
+          decisionsState = UiState.Success(SyncedCollection(sampleDecisions)),
+          filters = DecisionFilters(),
+          teamMembers = listOf(com.example.model.UserProfile(id = "u_admin", name = "Líder")),
+          unfilteredDecisions = sampleDecisions,
+          availableEvents = listOf("Culto Domingo AM", "Evangelismo Calle"),
+          onSearchChange = {},
+          onSelectMemberTab = {},
+          onTypeFilterChange = {},
+          onStatusFilterChange = {},
+          onVolunteerFilterChange = {},
+          onFiltersChange = { updatedFilters = it },
+          onClearFilters = {},
+          onDecisionClick = {}
+        )
+      }
+    }
+
+    // Open advanced filter sheet and pick "Este mes", age "Joven (13-25)", and "Sin encargado"
+    composeTestRule.onNodeWithTag("open_filters_button").performClick()
+    composeTestRule.onNodeWithTag("followup_filter_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("filter_date_this_month").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("filter_age_Joven (13-25)").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("filter_assignee_unassigned").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("filter_apply_button").performClick()
+
+    assertNotNull(updatedFilters)
+    assertEquals(com.example.model.DatePeriodPreset.THIS_MONTH, updatedFilters?.datePeriod)
+    assertTrue("Joven (13-25)" in updatedFilters?.selectedAgeRanges.orEmpty())
+    assertEquals(com.example.model.AssigneeFilterMode.UNASSIGNED, updatedFilters?.assigneeMode)
+
+    // Open filtered report dialog
+    composeTestRule.onNodeWithTag("open_report_button").performClick()
+    composeTestRule.onNodeWithTag("followup_report_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("report_export_csv_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("report_share_button").assertIsDisplayed()
   }
 }
