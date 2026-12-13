@@ -3,6 +3,15 @@ name: Compilar APK y AAB
 on:
   push:
   workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Código de versión manual (opcional, ej. 15). Si se deja vacío se incrementa automáticamente."
+        required: false
+        type: string
+      version_name:
+        description: "Nombre de versión manual (opcional, ej. 1.2.0). Si se deja vacío se genera automático."
+        required: false
+        type: string
 
 jobs:
   build:
@@ -65,6 +74,28 @@ jobs:
             fi
           fi
           chmod +x ./gradlew
+
+      - name: Calcular versión automática para Google Play
+        env:
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          BASE_VERSION_CODE=3
+          if [ -n "$INPUT_VERSION_CODE" ]; then
+            FINAL_CODE="$INPUT_VERSION_CODE"
+          else
+            FINAL_CODE=$((BASE_VERSION_CODE + GITHUB_RUN_NUMBER))
+          fi
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            FINAL_NAME="$INPUT_VERSION_NAME"
+          else
+            FINAL_NAME="1.0.${FINAL_CODE}"
+          fi
+          echo "ANDROID_VERSION_CODE=$FINAL_CODE" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_NAME=$FINAL_NAME" >> "$GITHUB_ENV"
+          echo "### Versión generada automáticamente" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **versionCode:** \`$FINAL_CODE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **versionName:** \`$FINAL_NAME\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
