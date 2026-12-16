@@ -107,6 +107,9 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.role in ['super_admin', 'leader', 'member']
         && data.active is bool
+        && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
+        && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
         && data.invitedByUid is string && isValidId(data.invitedByUid)
         && data.invitedByName is string && data.invitedByName.size() >= 1 && data.invitedByName.size() <= 100
         && data.createdAt is timestamp && data.createdAt <= request.time
@@ -118,6 +121,9 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
         && data.role in ['super_admin', 'leader', 'member']
         && data.active is bool
+        && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
+        && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
         && data.createdAt is timestamp && data.createdAt <= request.time
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -168,7 +174,7 @@ service cloud.firestore {
 
       allow create: if isValidEmailKey(emailKey)
         && incoming().keys().hasAll(['email', 'name', 'role', 'active', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
         && isValidInvite(incoming())
         && incoming().email == emailKey
         && incoming().invitedByUid == request.auth.uid
@@ -187,7 +193,7 @@ service cloud.firestore {
         && incoming().invitedByName == existing().invitedByName
         && incoming().role in ['leader', 'member']
         && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']);
 
       allow delete: if isValidEmailKey(emailKey)
         && emailKey != 'wilfredorb@gmail.com'
@@ -217,7 +223,7 @@ service cloud.firestore {
         && request.auth.uid == userId
         && hasVerifiedEmail()
         && incoming().keys().hasAll(['name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'createdAt', 'updatedAt'])
         && isValidUser(incoming())
         && incoming().email.lower() == authEmailLower()
         && incoming().active == true
@@ -237,20 +243,20 @@ service cloud.firestore {
             && request.auth.uid == userId
             && incoming().role == 'super_admin'
             && incoming().active == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt'])) ||
-          // Líder/Admin gestiona rol y acceso de otros integrantes (nunca al Super Admin ni su propio rol)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
+          // Líder/Admin gestiona rol, acceso y contacto de otros integrantes o propio contacto (nunca al Super Admin ni su propio rol)
           (isActiveLeader()
             && existing().email.lower() != 'wilfredorb@gmail.com'
             && incoming().role in ['leader', 'member']
             && (isSuperAdmin() || request.auth.uid != userId || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt'])) ||
-          // Integrante autorizado sincroniza su rol desde su invitación activa o edita su nombre
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
+          // Integrante autorizado sincroniza su rol desde su invitación activa o edita su nombre/contacto
           (request.auth.uid == userId
             && hasActiveInvite()
             && incoming().role == inviteRole()
             && incoming().role in ['leader', 'member']
             && incoming().active == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId)

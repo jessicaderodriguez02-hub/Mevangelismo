@@ -200,4 +200,93 @@ class ExampleUnitTest {
     assertTrue(text.contains("Aceptaciones: 1"))
     assertTrue(text.contains("Sin encargado asignado: 1"))
   }
+
+  @Test
+  fun `standard event activities contain all requested labels`() {
+    assertEquals(
+      listOf(
+        "Culto Domingo",
+        "Culto Martes",
+        "Viernes Oración",
+        "Semilla / Hogar",
+        "Evangelismo Calle",
+        "Servicio Especial"
+      ),
+      com.example.model.STANDARD_EVENT_ACTIVITIES
+    )
+  }
+
+  @Test
+  fun `recency cohorts and 7 15 30 day presets align cleanly`() {
+    val tz = TimeZone.getTimeZone("UTC")
+    val now = utcMillis(2026, Calendar.DECEMBER, 31, 15, 0)
+
+    fun daysAgoDecision(id: String, daysAgo: Int): Decision {
+      val cal = Calendar.getInstance(tz).apply {
+        timeInMillis = now
+        add(Calendar.DAY_OF_YEAR, -daysAgo)
+      }
+      return Decision(
+        id = id,
+        fullName = "Persona $id",
+        phone = "5510000000",
+        registeredAtMillis = cal.timeInMillis
+      )
+    }
+
+    val d0 = daysAgoDecision("d0", 0)
+    val d6 = daysAgoDecision("d6", 6)
+    val d7 = daysAgoDecision("d7", 7)
+    val d14 = daysAgoDecision("d14", 14)
+    val d15 = daysAgoDecision("d15", 15)
+    val d29 = daysAgoDecision("d29", 29)
+    val d30 = daysAgoDecision("d30", 30)
+    val dPending = Decision(id = "dp", fullName = "Pendiente", phone = "5510000001", registeredAtMillis = null)
+
+    assertEquals(com.example.model.RecencyCohort.LAST_WEEK, DecisionFiltering.resolveRecencyCohort(d0.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.LAST_WEEK, DecisionFiltering.resolveRecencyCohort(d6.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.LAST_WEEK, DecisionFiltering.resolveRecencyCohort(dPending.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.LAST_FORTNIGHT, DecisionFiltering.resolveRecencyCohort(d7.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.LAST_FORTNIGHT, DecisionFiltering.resolveRecencyCohort(d14.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.LAST_MONTH, DecisionFiltering.resolveRecencyCohort(d15.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.LAST_MONTH, DecisionFiltering.resolveRecencyCohort(d29.registrationDate, now, tz))
+    assertEquals(com.example.model.RecencyCohort.OLDER, DecisionFiltering.resolveRecencyCohort(d30.registrationDate, now, tz))
+
+    val all = listOf(d0, d6, d7, d14, d15, d29, d30)
+
+    assertEquals(
+      listOf("d0", "d6"),
+      DecisionFiltering.filterAndSort(all, DecisionFilters(datePeriod = DatePeriodPreset.LAST_7_DAYS), now, tz).map { it.id }
+    )
+    assertEquals(
+      listOf("d0", "d6", "d7", "d14"),
+      DecisionFiltering.filterAndSort(all, DecisionFilters(datePeriod = DatePeriodPreset.LAST_15_DAYS), now, tz).map { it.id }
+    )
+    assertEquals(
+      listOf("d0", "d6", "d7", "d14", "d15", "d29"),
+      DecisionFiltering.filterAndSort(all, DecisionFilters(datePeriod = DatePeriodPreset.LAST_30_DAYS), now, tz).map { it.id }
+    )
+  }
+
+  @Test
+  fun `team contact effectiveWhatsApp and avatar initials resolve cleanly`() {
+    val withDistinctWa = UserProfile(
+      id = "u1",
+      name = "Carlos Méndez",
+      email = "carlos@gmail.com",
+      phone = "+52 55 1111 2222",
+      whatsapp = "525599998888"
+    )
+    assertEquals("525599998888", withDistinctWa.effectiveWhatsApp)
+
+    val fallbackPhone = com.example.model.AuthorizedEmail(
+      email = "ana@gmail.com",
+      name = "Ana",
+      phone = "+52 55 3333 4444",
+      whatsapp = "   "
+    )
+    assertEquals("+52 55 3333 4444", fallbackPhone.effectiveWhatsApp)
+    assertEquals("CM", com.example.util.ProfilePhotoHelper.initialsForName("Carlos Méndez"))
+    assertEquals("AN", com.example.util.ProfilePhotoHelper.initialsForName("Ana"))
+  }
 }

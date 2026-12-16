@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,8 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Church
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Handshake
@@ -40,11 +41,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -67,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.model.DecisionDraft
 import com.example.model.DecisionType
+import com.example.model.STANDARD_AGE_RANGES
+import com.example.model.STANDARD_EVENT_ACTIVITIES
 import com.example.ui.components.DecisionTypeBadge
 import com.example.ui.theme.DawnAmber
 import com.example.ui.theme.DawnAmberContainer
@@ -76,22 +83,6 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val PRESET_EVENTS = listOf(
-    "Culto Domingo AM",
-    "Culto Domingo PM",
-    "Conferencia Jóvenes",
-    "Evangelismo Calle",
-    "Célula / Hogar"
-)
-
-private val AGE_RANGES = listOf(
-    "Niño/a",
-    "Joven (13-25)",
-    "Adulto joven (26-40)",
-    "Adulto (41-60)",
-    "Mayor (60+)"
-)
 
 private data class RegisteredDecisionSuccess(
     val decisionId: String,
@@ -112,7 +103,12 @@ fun QuickRegisterScreen(
     var email by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var selectedAgeRange by remember { mutableStateOf<String?>(null) }
-    var eventOrService by remember { mutableStateOf(PRESET_EVENTS.first()) }
+    var customEvents by remember { mutableStateOf<List<String>>(emptyList()) }
+    val allEvents = remember(customEvents) {
+        (STANDARD_EVENT_ACTIVITIES + customEvents).distinct()
+    }
+    var eventOrService by remember { mutableStateOf(STANDARD_EVENT_ACTIVITIES.first()) }
+    var isCustomEventSelected by remember { mutableStateOf(false) }
     var prayerRequest by remember { mutableStateOf("") }
     var selfAssign by remember { mutableStateOf(true) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -157,6 +153,10 @@ fun QuickRegisterScreen(
                 keyboardController?.hide()
                 val captureMillis = System.currentTimeMillis()
                 currentTimestampMillis = captureMillis
+                if (cleanEvent !in allEvents) {
+                    customEvents = (customEvents + cleanEvent).distinct()
+                    isCustomEventSelected = false
+                }
                 val draft = DecisionDraft(
                     fullName = cleanName,
                     phone = cleanPhone,
@@ -195,9 +195,20 @@ fun QuickRegisterScreen(
         )
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val pinSubmitBar = maxHeight >= 260.dp
+    val density = LocalDensity.current
+    var pinSubmitBar by remember { mutableStateOf(true) }
 
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                val heightDp = with(density) { size.height.toDp() }
+                val shouldPin = heightDp >= 260.dp
+                if (pinSubmitBar != shouldPin) {
+                    pinSubmitBar = shouldPin
+                }
+            }
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
                 contentAlignment = Alignment.TopCenter,
@@ -382,7 +393,7 @@ fun QuickRegisterScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            AGE_RANGES.forEach { range ->
+                            STANDARD_AGE_RANGES.forEach { range ->
                                 FilterChip(
                                     selected = selectedAgeRange == range,
                                     onClick = {
@@ -406,27 +417,85 @@ fun QuickRegisterScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            PRESET_EVENTS.forEach { preset ->
+                            allEvents.forEach { preset ->
                                 FilterChip(
-                                    selected = eventOrService == preset,
+                                    selected = !isCustomEventSelected && eventOrService.trim() == preset,
                                     onClick = {
                                         eventOrService = preset
+                                        isCustomEventSelected = false
                                         validationError = null
                                     },
                                     label = { Text(preset) }
                                 )
                             }
+                            FilterChip(
+                                selected = isCustomEventSelected || eventOrService.trim() !in allEvents,
+                                onClick = {
+                                    isCustomEventSelected = true
+                                    if (eventOrService.trim() in allEvents) {
+                                        eventOrService = ""
+                                    }
+                                    validationError = null
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Otro") },
+                                modifier = Modifier.testTag("event_chip_other")
+                            )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                        val trimmedEvent = eventOrService.trim()
+                        val canPinCustom = trimmedEvent.length >= 2 && trimmedEvent !in allEvents
                         OutlinedTextField(
                             value = eventOrService,
                             onValueChange = {
                                 eventOrService = it
+                                isCustomEventSelected = it.trim() !in allEvents
                                 validationError = null
                             },
-                            label = { Text("Nombre del servicio o evento") },
+                            label = {
+                                Text(
+                                    if (isCustomEventSelected) "Escribe otro culto o actividad *"
+                                    else "Nombre del servicio o evento"
+                                )
+                            },
+                            placeholder = { Text("Ej. Vigilia, Campaña, Aniversario...") },
                             leadingIcon = {
                                 Icon(Icons.Rounded.Church, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                when {
+                                    canPinCustom -> {
+                                        TextButton(
+                                            onClick = {
+                                                customEvents = (customEvents + trimmedEvent).distinct()
+                                                eventOrService = trimmedEvent
+                                                isCustomEventSelected = false
+                                            },
+                                            modifier = Modifier.testTag("pin_custom_event_button")
+                                        ) {
+                                            Text("Agregar")
+                                        }
+                                    }
+                                    eventOrService.isNotEmpty() -> {
+                                        IconButton(
+                                            onClick = {
+                                                eventOrService = ""
+                                                isCustomEventSelected = true
+                                            }
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Clear,
+                                                contentDescription = "Limpiar culto o actividad"
+                                            )
+                                        }
+                                    }
+                                }
                             },
                             singleLine = true,
                             modifier = Modifier

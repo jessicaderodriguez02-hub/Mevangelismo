@@ -19,28 +19,21 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.PeopleOutline
-import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,11 +46,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AssigneeFilterMode
@@ -65,23 +58,27 @@ import com.example.model.DatePeriodPreset
 import com.example.model.Decision
 import com.example.model.DecisionFiltering
 import com.example.model.DecisionFilters
+import com.example.model.DecisionSortOrder
 import com.example.model.DecisionType
 import com.example.model.FollowUpReport
 import com.example.model.FollowUpStatus
 import com.example.model.MemberDecisionTab
+import com.example.model.RecencyCohort
 import com.example.model.SyncedCollection
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
-import com.example.ui.components.DecisionTypeBadge
+import com.example.ui.components.DecisionCompactListRow
+import com.example.ui.components.DecisionListCard
 import com.example.ui.components.EmptyMinistryState
 import com.example.ui.components.FollowUpFilterSheet
 import com.example.ui.components.FollowUpReportDialog
-import com.example.ui.components.FollowUpStatusBadge
+import com.example.ui.components.FollowUpViewMode
+import com.example.ui.components.FollowUpViewModeToggle
 import com.example.ui.components.OfflineSyncBanner
+import com.example.ui.components.RecencyGroupHeader
+import com.example.ui.components.RecencyQuickFilterStrip
 import com.example.ui.components.WhatsAppComposerDialog
-import com.example.ui.theme.OliveSage
-import com.example.ui.theme.OliveSageContainer
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -105,10 +102,12 @@ fun FollowUpListScreen(
     onFiltersChange: ((DecisionFilters) -> Unit)? = null,
     onShowFeedback: (String) -> Unit = {}
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
+    val cardDateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
+    val compactDateFormat = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
     var decisionForWhatsApp by remember { mutableStateOf<Decision?>(null) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var viewMode by rememberSaveable { mutableStateOf(FollowUpViewMode.CARDS) }
 
     val filteredItems = (decisionsState as? UiState.Success)?.data?.items.orEmpty()
     val effectiveSourceDecisions = remember(unfilteredDecisions, filteredItems) {
@@ -300,6 +299,15 @@ fun FollowUpListScreen(
                     }
                 }
 
+                // Acceso rápido por colores semanales: Última semana, Quincena, Último mes
+                RecencyQuickFilterStrip(
+                    sourceDecisions = effectiveSourceDecisions,
+                    selectedPeriod = filters.datePeriod,
+                    onSelectPeriod = { nextPeriod ->
+                        onFiltersChange?.invoke(filters.copy(datePeriod = nextPeriod))
+                    }
+                )
+
                 // Chips rápidos de acceso directo
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -399,7 +407,7 @@ fun FollowUpListScreen(
                     }
                 }
 
-                // Resumen de filtros activos y conteo de resultados
+                // Resumen de conteo, selector de vista (Tarjetas / Lista) y limpiar filtros
                 if (decisionsState is UiState.Success) {
                     val activeDescriptions = remember(filters, teamMembers) {
                         DecisionFiltering.describeFilters(filters, teamMembers)
@@ -410,25 +418,36 @@ fun FollowUpListScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = if (filters.hasAnyActiveFilter && totalBase > 0) {
-                                "Mostrando ${filteredItems.size} de $totalBase registros"
-                            } else {
-                                "${filteredItems.size} registros en lista"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("followup_results_count")
-                        )
-                        if (filters.hasAnyActiveFilter) {
-                            TextButton(
-                                onClick = onClearFilters,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("clear_all_filters_button")
-                            ) {
-                                Text("Limpiar filtros")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (filters.hasAnyActiveFilter && totalBase > 0) {
+                                    "Mostrando ${filteredItems.size} de $totalBase registros"
+                                } else {
+                                    "${filteredItems.size} registros en lista"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("followup_results_count")
+                            )
+                            if (filters.hasAnyActiveFilter) {
+                                TextButton(
+                                    onClick = onClearFilters,
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("clear_all_filters_button")
+                                ) {
+                                    Text("Limpiar filtros")
+                                }
                             }
                         }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        FollowUpViewModeToggle(
+                            viewMode = viewMode,
+                            onViewModeChange = { viewMode = it }
+                        )
                     }
 
                     if (activeDescriptions.isNotEmpty()) {
@@ -491,6 +510,22 @@ fun FollowUpListScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
+                        val cohortOrder = remember(filters.sortOrder) {
+                            if (filters.sortOrder == DecisionSortOrder.OLDEST_FIRST) {
+                                RecencyCohort.entries.reversed()
+                            } else {
+                                RecencyCohort.entries
+                            }
+                        }
+                        val groupedByCohort = remember(items, cohortOrder) {
+                            val byCohort = items.groupBy {
+                                DecisionFiltering.resolveRecencyCohort(it.registrationDate)
+                            }
+                            cohortOrder.mapNotNull { cohort ->
+                                byCohort[cohort]?.takeIf { it.isNotEmpty() }?.let { cohort to it }
+                            }
+                        }
+
                         LazyColumn(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
@@ -498,168 +533,66 @@ fun FollowUpListScreen(
                                 top = 4.dp,
                                 bottom = 24.dp
                             ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(items, key = { it.id }) { decision ->
-                                DecisionListCard(
-                                    decision = decision,
-                                    dateFormatted = decision.registrationDate?.let { dateFormat.format(it) } ?: "Recién registrado",
-                                    onClick = { onDecisionClick(decision.id) },
-                                    onWhatsAppClick = { decisionForWhatsApp = decision }
+                            verticalArrangement = Arrangement.spacedBy(
+                                if (viewMode == FollowUpViewMode.CARDS) 10.dp else 8.dp
+                            ),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag(
+                                    if (viewMode == FollowUpViewMode.CARDS) "followup_cards_list"
+                                    else "followup_compact_list"
                                 )
+                        ) {
+                            if (viewMode == FollowUpViewMode.CARDS) {
+                                items(items, key = { it.id }) { decision ->
+                                    val cohort = DecisionFiltering.resolveRecencyCohort(decision.registrationDate)
+                                    DecisionListCard(
+                                        decision = decision,
+                                        cohort = cohort,
+                                        dateFormatted = decision.registrationDate?.let { cardDateFormat.format(it) }
+                                            ?: "Recién registrado",
+                                        onClick = { onDecisionClick(decision.id) },
+                                        onWhatsAppClick = { decisionForWhatsApp = decision }
+                                    )
+                                }
+                            } else if (filters.sortOrder == DecisionSortOrder.NAME_AZ) {
+                                items(items, key = { it.id }) { decision ->
+                                    val cohort = DecisionFiltering.resolveRecencyCohort(decision.registrationDate)
+                                    DecisionCompactListRow(
+                                        decision = decision,
+                                        cohort = cohort,
+                                        shortDateFormatted = decision.registrationDate?.let { compactDateFormat.format(it) }
+                                            ?: "Hoy",
+                                        showCohortBadge = true,
+                                        onClick = { onDecisionClick(decision.id) },
+                                        onWhatsAppClick = { decisionForWhatsApp = decision }
+                                    )
+                                }
+                            } else {
+                                groupedByCohort.forEach { (cohort, cohortItems) ->
+                                    item(key = "header_${cohort.name}") {
+                                        RecencyGroupHeader(
+                                            cohort = cohort,
+                                            count = cohortItems.size,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+                                    items(cohortItems, key = { it.id }) { decision ->
+                                        DecisionCompactListRow(
+                                            decision = decision,
+                                            cohort = cohort,
+                                            shortDateFormatted = decision.registrationDate?.let { compactDateFormat.format(it) }
+                                                ?: "Hoy",
+                                            showCohortBadge = false,
+                                            onClick = { onDecisionClick(decision.id) },
+                                            onWhatsAppClick = { decisionForWhatsApp = decision }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DecisionListCard(
-    decision: Decision,
-    dateFormatted: String,
-    onClick: () -> Unit,
-    onWhatsAppClick: () -> Unit
-) {
-    Card(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("decision_card_${decision.id}")
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                DecisionTypeBadge(type = decision.parsedDecisionType)
-                FollowUpStatusBadge(status = decision.parsedStatus)
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = decision.fullName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Phone,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = decision.phone,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Event,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = decision.eventOrService,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (!decision.ageRange.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Cake,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = decision.ageRange,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                FilledTonalIconButton(
-                    onClick = onWhatsAppClick,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = OliveSageContainer,
-                        contentColor = OliveSage
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("list_whatsapp_button_${decision.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Chat,
-                        contentDescription = "Enviar WhatsApp a ${decision.fullName}"
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (decision.assignedToName.isNullOrBlank()) {
-                        "Sin encargado asignado"
-                    } else {
-                        "Encargado: ${decision.assignedToName}"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (decision.assignedToName.isNullOrBlank()) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    }
-                )
-                Text(
-                    text = dateFormatted,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }

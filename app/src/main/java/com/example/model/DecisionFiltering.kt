@@ -16,6 +16,15 @@ val STANDARD_AGE_RANGES = listOf(
 
 const val AGE_RANGE_UNSPECIFIED = "Sin especificar"
 
+val STANDARD_EVENT_ACTIVITIES = listOf(
+    "Culto Domingo",
+    "Culto Martes",
+    "Viernes Oración",
+    "Semilla / Hogar",
+    "Evangelismo Calle",
+    "Servicio Especial"
+)
+
 enum class MemberDecisionTab(val labelEs: String) {
     ASSIGNED("Mis asignados"),
     REGISTERED("Registrados por mí")
@@ -24,10 +33,39 @@ enum class MemberDecisionTab(val labelEs: String) {
 enum class DatePeriodPreset(val labelEs: String) {
     ALL("Todas las fechas"),
     TODAY("Hoy"),
-    LAST_7_DAYS("Últimos 7 días"),
+    LAST_7_DAYS("Última semana"),
+    LAST_15_DAYS("Última quincena"),
+    LAST_30_DAYS("Último mes"),
     THIS_MONTH("Este mes"),
     LAST_MONTH("Mes pasado"),
     CUSTOM("Rango personalizado")
+}
+
+enum class RecencyCohort(
+    val labelEs: String,
+    val shortLabelEs: String,
+    val subtitleEs: String
+) {
+    LAST_WEEK(
+        labelEs = "Última semana (0-7 días)",
+        shortLabelEs = "Última sem.",
+        subtitleEs = "0 a 7 días"
+    ),
+    LAST_FORTNIGHT(
+        labelEs = "Última quincena (8-15 días)",
+        shortLabelEs = "Quincena",
+        subtitleEs = "8 a 15 días"
+    ),
+    LAST_MONTH(
+        labelEs = "Último mes (16-30 días)",
+        shortLabelEs = "Último mes",
+        subtitleEs = "16 a 30 días"
+    ),
+    OLDER(
+        labelEs = "Más de 1 mes (+30 días)",
+        shortLabelEs = "+30 días",
+        subtitleEs = "Anteriores"
+    )
 }
 
 enum class AssigneeFilterMode(val labelEs: String) {
@@ -187,6 +225,42 @@ object DecisionFiltering {
                 }.timeInMillis
                 start to end
             }
+            DatePeriodPreset.LAST_15_DAYS -> {
+                val start = Calendar.getInstance(timeZone).apply {
+                    timeInMillis = nowMillis
+                    add(Calendar.DAY_OF_YEAR, -14)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val end = Calendar.getInstance(timeZone).apply {
+                    timeInMillis = nowMillis
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }.timeInMillis
+                start to end
+            }
+            DatePeriodPreset.LAST_30_DAYS -> {
+                val start = Calendar.getInstance(timeZone).apply {
+                    timeInMillis = nowMillis
+                    add(Calendar.DAY_OF_YEAR, -29)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val end = Calendar.getInstance(timeZone).apply {
+                    timeInMillis = nowMillis
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }.timeInMillis
+                start to end
+            }
             DatePeriodPreset.THIS_MONTH -> {
                 val start = Calendar.getInstance(timeZone).apply {
                     timeInMillis = nowMillis
@@ -236,6 +310,35 @@ object DecisionFiltering {
                     start to end
                 }
             }
+        }
+    }
+
+    fun resolveRecencyCohort(
+        registrationDate: Date?,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): RecencyCohort {
+        if (registrationDate == null) return RecencyCohort.LAST_WEEK
+        val todayStart = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val regStart = Calendar.getInstance(timeZone).apply {
+            timeInMillis = registrationDate.time
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val daysDiff = ((todayStart - regStart) / 86_400_000L).coerceAtLeast(0L)
+        return when {
+            daysDiff <= 6L -> RecencyCohort.LAST_WEEK
+            daysDiff <= 14L -> RecencyCohort.LAST_FORTNIGHT
+            daysDiff <= 29L -> RecencyCohort.LAST_MONTH
+            else -> RecencyCohort.OLDER
         }
     }
 

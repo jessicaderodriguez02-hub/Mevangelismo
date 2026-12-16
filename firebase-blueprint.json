@@ -22,6 +22,18 @@
           "type": "boolean",
           "description": "Indica si la cuenta Gmail tiene acceso habilitado."
         },
+        "phone": {
+          "type": "string",
+          "description": "Número telefónico opcional del integrante o administrador."
+        },
+        "whatsapp": {
+          "type": "string",
+          "description": "Número de WhatsApp opcional para comunicación directa entre administradores."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Miniatura de foto de perfil codificada en Base64 (JPEG optimizado)."
+        },
         "invitedByUid": {
           "type": "string",
           "description": "UID del administrador que creó el acceso."
@@ -64,6 +76,18 @@
         "active": {
           "type": "boolean",
           "description": "Indica si el miembro está habilitado para acceder y recibir asignaciones."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Número telefónico opcional."
+        },
+        "whatsapp": {
+          "type": "string",
+          "description": "Número de WhatsApp opcional."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Miniatura de foto de perfil codificada en Base64."
         },
         "createdAt": {
           "type": "string",

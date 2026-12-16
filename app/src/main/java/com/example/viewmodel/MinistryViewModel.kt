@@ -25,7 +25,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,7 +36,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -41,9 +46,20 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MinistryViewModel(
-    private val repository: EvangelismRepository,
+    private val repositoryProvider: suspend () -> EvangelismRepository,
     private val currentUserId: String
 ) : ViewModel() {
+
+    constructor(
+        repository: EvangelismRepository,
+        currentUserId: String
+    ) : this({ repository }, currentUserId)
+
+    private val repositoryDeferred = viewModelScope.async(Dispatchers.IO) {
+        repositoryProvider()
+    }
+
+    private suspend fun getRepository(): EvangelismRepository = repositoryDeferred.await()
 
     private val _accessStatus = MutableStateFlow<AccessStatus>(AccessStatus.Loading)
     val accessStatus: StateFlow<AccessStatus> = _accessStatus.asStateFlow()
@@ -62,14 +78,14 @@ class MinistryViewModel(
     }
 
     fun verifyAccessAndProfile() {
-        val firebaseUser = Firebase.auth.currentUser
-        if (firebaseUser == null || firebaseUser.uid != currentUserId) {
-            _accessStatus.value = AccessStatus.Error("Sesión no válida.")
-            return
-        }
         viewModelScope.launch {
             _accessStatus.value = AccessStatus.Loading
-            repository.ensureUserProfile(firebaseUser)
+            val firebaseUser = kotlinx.coroutines.withContext(Dispatchers.IO) { Firebase.auth.currentUser }
+            if (firebaseUser == null || firebaseUser.uid != currentUserId) {
+                _accessStatus.value = AccessStatus.Error("Sesión no válida.")
+                return@launch
+            }
+            getRepository().ensureUserProfile(firebaseUser)
                 .onSuccess { status ->
                     _accessStatus.value = status
                 }
@@ -82,7 +98,7 @@ class MinistryViewModel(
     private val liveUserDocState: StateFlow<LiveDocState<UserProfile>> =
         _accessStatus.flatMapLatest { status ->
             if (status is AccessStatus.Authorized) {
-                repository.observeUserProfile(currentUserId)
+                flow { emitAll(getRepository().observeUserProfile(currentUserId)) }
                     .catch { error ->
                         val fsError = error as? FirebaseFirestoreException
                         if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -105,7 +121,7 @@ class MinistryViewModel(
             if (status is AccessStatus.Authorized &&
                 !status.profile.email.equals(EvangelismRepository.SUPER_ADMIN_EMAIL, ignoreCase = true)
             ) {
-                repository.observeOwnInvite(status.profile.email, currentUserId)
+                flow { emitAll(getRepository().observeOwnInvite(status.profile.email, currentUserId)) }
                     .catch { error ->
                         val fsError = error as? FirebaseFirestoreException
                         if (fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -194,7 +210,7 @@ class MinistryViewModel(
         activeProfileFlow.flatMapLatest { profile ->
             if (profile != null && profile.active && profile.parsedRole.isAdminOrAbove) {
                 val isSuper = profile.parsedRole == com.example.model.UserRole.SUPER_ADMIN
-                repository.observeAuthorizedEmails(currentUserId, isSuper)
+                flow { emitAll(getRepository().observeAuthorizedEmails(currentUserId, isSuper)) }
                     .toUiStateFlow("Error cargando cuentas autorizadas")
             } else {
                 flowOf(UiState.Success(emptyList()))
@@ -212,7 +228,7 @@ class MinistryViewModel(
         activeProfileFlow.flatMapLatest { profile ->
             if (profile != null && profile.active && profile.parsedRole.isAdminOrAbove) {
                 val isSuper = profile.parsedRole == com.example.model.UserRole.SUPER_ADMIN
-                repository.observeTeamMembers(currentUserId, isSuper)
+                flow { emitAll(getRepository().observeTeamMembers(currentUserId, isSuper)) }
                     .toUiStateFlow("Error cargando equipo")
             } else {
                 flowOf(UiState.Success(emptyList()))
@@ -233,13 +249,13 @@ class MinistryViewModel(
                     UiState.Error("Tu cuenta se encuentra desactivada. Contacta al Administrador.")
                 )
                 profile.parsedRole.isAdminOrAbove ->
-                    repository.observeAllDecisions(currentUserId)
+                    flow { emitAll(getRepository().observeAllDecisions(currentUserId)) }
                         .toUiStateFlow("Error observando decisiones")
                 tab == MemberDecisionTab.ASSIGNED ->
-                    repository.observeMyAssignedDecisions(currentUserId)
+                    flow { emitAll(getRepository().observeMyAssignedDecisions(currentUserId)) }
                         .toUiStateFlow("Error observando tus asignados")
                 else ->
-                    repository.observeMyRegisteredDecisions(currentUserId)
+                    flow { emitAll(getRepository().observeMyRegisteredDecisions(currentUserId)) }
                         .toUiStateFlow("Error observando tus registros")
             }
         }.stateIn(
@@ -275,11 +291,10 @@ class MinistryViewModel(
 
     val availableEventsState: StateFlow<List<String>> =
         decisionsState.map { state ->
-            (state as? UiState.Success)?.data?.items
+            val observed = (state as? UiState.Success)?.data?.items
                 ?.mapNotNull { it.eventOrService.trim().takeIf(String::isNotEmpty) }
-                ?.distinct()
-                ?.sorted()
                 .orEmpty()
+            (com.example.model.STANDARD_EVENT_ACTIVITIES + observed).distinct()
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -329,7 +344,7 @@ class MinistryViewModel(
         )
 
     fun observeDecisionDetail(decisionId: String): Flow<UiState<Decision?>> =
-        repository.observeDecisionById(decisionId, currentUserId)
+        flow { emitAll(getRepository().observeDecisionById(decisionId, currentUserId)) }
             .toUiStateFlow("Error cargando detalle del registro")
 
     fun updateSearchQuery(query: String) {
@@ -388,6 +403,28 @@ class MinistryViewModel(
         existingUserUid: String?,
         onSuccess: () -> Unit
     ) {
+        inviteTeamMember(
+            name = name,
+            gmail = gmail,
+            role = role,
+            existingUserUid = existingUserUid,
+            phone = null,
+            whatsapp = null,
+            photoBase64 = null,
+            onSuccess = onSuccess
+        )
+    }
+
+    fun inviteTeamMember(
+        name: String,
+        gmail: String,
+        role: com.example.model.UserRole,
+        existingUserUid: String?,
+        phone: String?,
+        whatsapp: String?,
+        photoBase64: String?,
+        onSuccess: () -> Unit
+    ) {
         viewModelScope.launch {
             val activeProfile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
             val currentRole = activeProfile?.parsedRole
@@ -406,16 +443,50 @@ class MinistryViewModel(
             } else {
                 currentActorName()
             }
-            val result = repository.inviteTeamMember(
+            val result = getRepository().inviteTeamMember(
                 name = name,
                 gmail = gmail,
                 role = role,
                 invitedByName = authorLabel,
-                existingUserUid = existingUserUid
+                existingUserUid = existingUserUid,
+                phone = phone,
+                whatsapp = whatsapp,
+                photoBase64 = photoBase64
             )
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Integrante agregado: ${gmail.trim().lowercase()}"
+                onSuccess()
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun updateTeamMemberProfile(
+        emailKey: String,
+        name: String,
+        phone: String?,
+        whatsapp: String?,
+        photoBase64: String?,
+        existingUserUid: String?,
+        isSuperAdminSelf: Boolean = false,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().updateTeamMemberProfile(
+                emailKey = emailKey,
+                name = name,
+                phone = phone,
+                whatsapp = whatsapp,
+                photoBase64 = photoBase64,
+                existingUserUid = existingUserUid,
+                isSuperAdminSelf = isSuperAdminSelf
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "Perfil y contacto actualizados"
                 onSuccess()
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
@@ -449,7 +520,7 @@ class MinistryViewModel(
                 _accessStatus.value = AccessStatus.Loading
                 kotlinx.coroutines.delay(100L)
             }
-            val result = repository.updateAuthorizedAccess(invite, newRole, active, existingUserUid)
+            val result = getRepository().updateAuthorizedAccess(invite, newRole, active, existingUserUid)
             _isSaving.value = false
             result.onSuccess {
                 if (isSelfDeactivating) {
@@ -477,7 +548,7 @@ class MinistryViewModel(
                 _accessStatus.value = AccessStatus.Loading
                 kotlinx.coroutines.delay(100L)
             }
-            val result = repository.removeAuthorizedAccess(invite.email, existingUserUid)
+            val result = getRepository().removeAuthorizedAccess(invite.email, existingUserUid)
             _isSaving.value = false
             result.onSuccess {
                 if (isSelfRemoving) {
@@ -501,7 +572,7 @@ class MinistryViewModel(
     ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.registerDecision(draft, currentActorName())
+            val result = getRepository().registerDecision(draft, currentActorName())
             _isSaving.value = false
             result.onSuccess { decisionId ->
                 onSuccess(decisionId)
@@ -514,7 +585,7 @@ class MinistryViewModel(
     fun updateFollowUpStatus(decisionId: String, newStatus: FollowUpStatus) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.updateFollowUpStatus(decisionId, newStatus)
+            val result = getRepository().updateFollowUpStatus(decisionId, newStatus)
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Estado actualizado a: ${newStatus.labelEs}"
@@ -527,7 +598,7 @@ class MinistryViewModel(
     fun addFollowUpNote(decision: Decision, comment: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.addFollowUpNote(decision, currentActorName(), comment)
+            val result = getRepository().addFollowUpNote(decision, currentActorName(), comment)
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Nota de seguimiento guardada"
@@ -541,7 +612,7 @@ class MinistryViewModel(
     fun assignDecision(decisionId: String, assignee: UserProfile?) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.assignDecision(decisionId, assignee)
+            val result = getRepository().assignDecision(decisionId, assignee)
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = if (assignee != null) {
@@ -569,7 +640,7 @@ class MinistryViewModel(
     ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.updateDecisionDetails(
+            val result = getRepository().updateDecisionDetails(
                 decisionId = decisionId,
                 fullName = fullName,
                 phone = phone,
@@ -593,7 +664,7 @@ class MinistryViewModel(
     fun deleteFollowUpNote(decision: Decision, noteId: String) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteFollowUpNote(decision, noteId)
+            val result = getRepository().deleteFollowUpNote(decision, noteId)
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Nota eliminada"
@@ -606,7 +677,7 @@ class MinistryViewModel(
     fun deleteDecision(decisionId: String, onDeleted: () -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteDecision(decisionId)
+            val result = getRepository().deleteDecision(decisionId)
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Registro eliminado"
@@ -623,7 +694,7 @@ class MinistryViewModel(
             // Detener listeners de Firestore antes de borrar el perfil y la invitación
             _accessStatus.value = AccessStatus.Loading
             kotlinx.coroutines.delay(100L)
-            val result = repository.deleteOwnAccount()
+            val result = getRepository().deleteOwnAccount()
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Tu perfil y acceso han sido eliminados"

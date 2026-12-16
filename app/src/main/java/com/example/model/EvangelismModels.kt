@@ -75,6 +75,9 @@ data class AuthorizedEmail(
     val name: String = "",
     val role: String = UserRole.MEMBER.value,
     val active: Boolean = true,
+    val phone: String? = null,
+    val whatsapp: String? = null,
+    val photoBase64: String? = null,
     val invitedByUid: String = "",
     val invitedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -82,6 +85,10 @@ data class AuthorizedEmail(
 ) {
     val parsedRole: UserRole
         get() = UserRole.fromRaw(role)
+
+    val effectiveWhatsApp: String?
+        get() = whatsapp?.trim()?.takeIf { it.isNotEmpty() }
+            ?: phone?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -95,11 +102,18 @@ data class UserProfile(
     val email: String = "",
     val role: String = UserRole.MEMBER.value,
     val active: Boolean = true,
+    val phone: String? = null,
+    val whatsapp: String? = null,
+    val photoBase64: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedRole: UserRole
         get() = UserRole.fromRaw(role)
+
+    val effectiveWhatsApp: String?
+        get() = whatsapp?.trim()?.takeIf { it.isNotEmpty() }
+            ?: phone?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 /**

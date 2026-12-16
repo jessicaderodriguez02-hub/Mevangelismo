@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Church
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Email
@@ -43,14 +44,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.Decision
 import com.example.model.DecisionType
-
-private val EDIT_AGE_RANGES = listOf(
-    "Niño/a",
-    "Joven (13-25)",
-    "Adulto joven (26-40)",
-    "Adulto (41-60)",
-    "Mayor (60+)"
-)
+import com.example.model.STANDARD_AGE_RANGES
+import com.example.model.STANDARD_EVENT_ACTIVITIES
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -192,7 +187,7 @@ fun EditDecisionDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        EDIT_AGE_RANGES.forEach { range ->
+                        STANDARD_AGE_RANGES.forEach { range ->
                             FilterChip(
                                 selected = ageRange == range,
                                 onClick = {
@@ -204,19 +199,60 @@ fun EditDecisionDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = eventOrService,
-                    onValueChange = {
-                        eventOrService = it
-                        errorMessage = null
-                    },
-                    label = { Text("Culto o actividad *") },
-                    leadingIcon = { Icon(Icons.Rounded.Church, contentDescription = null) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_decision_event_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val editEventChoices = remember(decision.eventOrService) {
+                        (STANDARD_EVENT_ACTIVITIES + listOfNotNull(
+                            decision.eventOrService.trim().takeIf { it.isNotEmpty() }
+                        )).distinct()
+                    }
+                    Text(
+                        text = "Culto o actividad *",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        editEventChoices.forEach { preset ->
+                            FilterChip(
+                                selected = eventOrService.trim() == preset,
+                                onClick = {
+                                    eventOrService = preset
+                                    errorMessage = null
+                                },
+                                label = { Text(preset) }
+                            )
+                        }
+                        FilterChip(
+                            selected = eventOrService.trim() !in editEventChoices,
+                            onClick = {
+                                eventOrService = ""
+                                errorMessage = null
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("Otro") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = eventOrService,
+                        onValueChange = {
+                            eventOrService = it
+                            errorMessage = null
+                        },
+                        label = { Text("Nombre del servicio o evento *") },
+                        leadingIcon = { Icon(Icons.Rounded.Church, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_decision_event_input")
+                    )
+                }
 
                 OutlinedTextField(
                     value = prayerRequest,

@@ -393,3 +393,90 @@ test("Administrador gestiona decisiones, revoca acceso de colaborador y protege 
   await assertFails(memberDb.collection("users").doc(ADMIN_UID).delete());
   await assertFails(memberDb.collection("users").doc(SUPER_ADMIN_UID).delete());
 });
+
+test("Administradores pueden guardar foto, teléfono y WhatsApp en equipo y rechazan tamaños inválidos", async () => {
+  await seedTeam();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const superDb = testEnv
+    .authenticatedContext(SUPER_ADMIN_UID, {
+      email: SUPER_ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 1000);
+  const samplePhoto = "dGVzdF9waG90b19iYXNlNjQ=";
+
+  // Admin crea otro administrador con teléfono, WhatsApp y foto
+  const secondAdminEmail = "maria.admin@gmail.com";
+  await assertSucceeds(
+    adminDb.collection("authorized_emails").doc(secondAdminEmail).set({
+      email: secondAdminEmail,
+      name: "María Admin",
+      role: "leader",
+      active: true,
+      phone: "+52 55 1122 3344",
+      whatsapp: "525511223344",
+      photoBase64: samplePhoto,
+      invitedByUid: ADMIN_UID,
+      invitedByName: "Carlos Admin",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin actualiza su propio teléfono, WhatsApp y foto en authorized_emails y users
+  await assertSucceeds(
+    adminDb.collection("authorized_emails").doc(ADMIN_EMAIL).update({
+      name: "Carlos Admin",
+      phone: "+52 55 8899 0011",
+      whatsapp: "525588990011",
+      photoBase64: samplePhoto,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ADMIN_UID).update({
+      name: "Carlos Admin",
+      phone: "+52 55 8899 0011",
+      whatsapp: "525588990011",
+      photoBase64: samplePhoto,
+      updatedAt: now,
+    })
+  );
+
+  // Super Admin actualiza su propio contacto y foto en /users/{superAdminUid}
+  await assertSucceeds(
+    superDb.collection("users").doc(SUPER_ADMIN_UID).update({
+      name: "Wilfredo RB",
+      phone: "+52 55 7777 8888",
+      whatsapp: "525577778888",
+      photoBase64: samplePhoto,
+      updatedAt: now,
+    })
+  );
+
+  // Admin NO puede modificar al Super Admin ni usar teléfonos inválidos o fotos > 100KB
+  await assertFails(
+    adminDb.collection("users").doc(SUPER_ADMIN_UID).update({
+      phone: "5512345678",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    adminDb.collection("authorized_emails").doc(ADMIN_EMAIL).update({
+      phone: "123",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    adminDb.collection("authorized_emails").doc(ADMIN_EMAIL).update({
+      photoBase64: "A".repeat(100001),
+      updatedAt: now,
+    })
+  );
+});

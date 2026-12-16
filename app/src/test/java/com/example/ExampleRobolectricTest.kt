@@ -356,4 +356,125 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("report_export_csv_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("report_share_button").assertIsDisplayed()
   }
+
+  @Test
+  fun `follow up screen toggles cards vs list view with weekly color groups and quick period filters`() {
+    var updatedFilters: DecisionFilters? = null
+    val now = System.currentTimeMillis()
+    val dayMs = 86_400_000L
+    val sampleDecisions = listOf(
+      Decision(
+        id = "dec_w1",
+        fullName = "Ana Semana",
+        phone = "5511110001",
+        eventOrService = "Culto Domingo",
+        registeredAtMillis = now - 2L * dayMs
+      ),
+      Decision(
+        id = "dec_w2",
+        fullName = "Luis Quincena",
+        phone = "5511110002",
+        eventOrService = "Semilla / Hogar",
+        registeredAtMillis = now - 10L * dayMs
+      ),
+      Decision(
+        id = "dec_w3",
+        fullName = "Elena Mes",
+        phone = "5511110003",
+        eventOrService = "Evangelismo Calle",
+        registeredAtMillis = now - 22L * dayMs
+      )
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        FollowUpListScreen(
+          role = UserRole.LEADER,
+          decisionsState = UiState.Success(SyncedCollection(sampleDecisions)),
+          filters = DecisionFilters(),
+          teamMembers = emptyList(),
+          unfilteredDecisions = sampleDecisions,
+          onSearchChange = {},
+          onSelectMemberTab = {},
+          onTypeFilterChange = {},
+          onStatusFilterChange = {},
+          onVolunteerFilterChange = {},
+          onFiltersChange = { updatedFilters = it },
+          onClearFilters = {},
+          onDecisionClick = {}
+        )
+      }
+    }
+
+    // Default presentation is Cards (Tarjetas)
+    composeTestRule.onNodeWithTag("followup_cards_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("decision_card_dec_w1").assertIsDisplayed()
+
+    // Switch to List (Lista) presentation grouped by weekly color cohorts
+    composeTestRule.onNodeWithTag("view_mode_list").performClick()
+    composeTestRule.onNodeWithTag("followup_compact_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("recency_group_header_last_week").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("decision_list_row_dec_w1").assertIsDisplayed()
+
+    // Quick recency filter pills update datePeriod
+    composeTestRule.onNodeWithTag("recency_filter_last_fortnight").performClick()
+    assertEquals(com.example.model.DatePeriodPreset.LAST_15_DAYS, updatedFilters?.datePeriod)
+
+    composeTestRule.onNodeWithTag("recency_filter_last_month").performClick()
+    assertEquals(com.example.model.DatePeriodPreset.LAST_30_DAYS, updatedFilters?.datePeriod)
+
+    // Switch back to Cards (Tarjetas)
+    composeTestRule.onNodeWithTag("view_mode_cards").performClick()
+    composeTestRule.onNodeWithTag("followup_cards_list").assertIsDisplayed()
+  }
+
+  @Test
+  fun `team management displays admin phone and whatsapp actions and edits contact`() {
+    var savedEmail: String? = null
+    var savedPhone: String? = null
+    var savedWhatsapp: String? = null
+
+    val adminInvite = AuthorizedEmail(
+      email = "otro.admin@gmail.com",
+      name = "Sofía Admin",
+      role = UserRole.LEADER.value,
+      active = true,
+      phone = "+52 55 2233 4455",
+      whatsapp = "525599887766"
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        TeamManagementScreen(
+          currentRole = UserRole.LEADER,
+          currentUserEmail = "mi.admin@gmail.com",
+          authorizedEmailsState = UiState.Success(listOf(adminInvite)),
+          teamUsersState = UiState.Success(emptyList()),
+          isSaving = false,
+          onInviteMember = { _, _, _, _, _ -> },
+          onUpdateAccess = { _, _, _, _ -> },
+          onRemoveAccess = { _, _ -> },
+          onUpdateMemberProfile = { emailKey, _, phone, whatsapp, _, _, _, onDone ->
+            savedEmail = emailKey
+            savedPhone = phone
+            savedWhatsapp = whatsapp
+            onDone()
+          }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("call_member_otro.admin@gmail.com").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("whatsapp_member_otro.admin@gmail.com").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_member_contact_otro.admin@gmail.com").performClick()
+
+    composeTestRule.onNodeWithTag("edit_member_contact_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_member_pick_photo_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("edit_member_phone_input").performTextInput("1")
+    composeTestRule.onNodeWithTag("confirm_edit_member_contact_button").performClick()
+
+    assertEquals("otro.admin@gmail.com", savedEmail)
+    assertEquals("+52 55 2233 44551", savedPhone)
+    assertEquals("525599887766", savedWhatsapp)
+  }
 }

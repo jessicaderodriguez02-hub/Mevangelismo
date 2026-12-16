@@ -101,6 +101,9 @@ class EvangelismRepository(
             var preferredName = (user.displayName ?: emailLower.substringBefore('@')).trim()
                 .ifBlank { "Integrante" }
                 .take(100)
+            var invitePhone: String? = null
+            var inviteWhatsapp: String? = null
+            var invitePhoto: String? = null
 
             if (isSuperAdmin) {
                 expectedRole = UserRole.SUPER_ADMIN
@@ -109,7 +112,6 @@ class EvangelismRepository(
                     db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower).delete().await()
                 }
             } else {
-                val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
                 val inviteSnap = db.collection(AUTHORIZED_EMAILS_COLLECTION)
                     .document(emailLower)
                     .getFreshPreferServer()
@@ -143,20 +145,26 @@ class EvangelismRepository(
                 if (!invitedName.isNullOrBlank() && user.displayName.isNullOrBlank()) {
                     preferredName = invitedName.take(100)
                 }
+                invitePhone = inviteSnap.getString("phone")?.trim()?.takeIf { it.isNotEmpty() }
+                inviteWhatsapp = inviteSnap.getString("whatsapp")?.trim()?.takeIf { it.isNotEmpty() }
+                invitePhoto = inviteSnap.getString("photoBase64")?.trim()?.takeIf { it.isNotEmpty() }
             }
 
             val docRef = db.collection(USERS_COLLECTION).document(user.uid)
             val snapshot = docRef.getFreshPreferServer()
 
             if (!snapshot.exists()) {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any?>(
                     "name" to preferredName,
                     "email" to emailLower,
                     "role" to expectedRole.value,
                     "active" to true,
+                    "phone" to invitePhone,
+                    "whatsapp" to inviteWhatsapp,
+                    "photoBase64" to invitePhoto,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ).filterValues { it != null }
                 docRef.set(payload).awaitWithTimeout(8000L, OperationType.CREATE, userPath)
 
                 return Result.success(
@@ -167,6 +175,9 @@ class EvangelismRepository(
                             email = emailLower,
                             role = expectedRole.value,
                             active = true,
+                            phone = invitePhone,
+                            whatsapp = inviteWhatsapp,
+                            photoBase64 = invitePhoto,
                             createdAt = Timestamp.now(),
                             updatedAt = Timestamp.now()
                         )
@@ -182,22 +193,42 @@ class EvangelismRepository(
                 name = preferredName,
                 email = emailLower,
                 role = expectedRole.value,
-                active = true
+                active = true,
+                phone = invitePhone,
+                whatsapp = inviteWhatsapp,
+                photoBase64 = invitePhoto
             )
 
-            // Si el rol cambió (ej. wilfredorb@gmail.com promovido a super_admin o invitado promovido), sincroniza
-            if (existing.role != expectedRole.value || !existing.active) {
-                docRef.update(
-                    mapOf(
-                        "role" to expectedRole.value,
-                        "active" to true,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).awaitWithTimeout(8000L, OperationType.UPDATE, userPath)
+            val resolvedPhone = existing.phone ?: invitePhone
+            val resolvedWhatsapp = existing.whatsapp ?: inviteWhatsapp
+            val resolvedPhoto = existing.photoBase64 ?: invitePhoto
+            val needsSync = existing.role != expectedRole.value ||
+                !existing.active ||
+                (existing.phone == null && invitePhone != null) ||
+                (existing.whatsapp == null && inviteWhatsapp != null) ||
+                (existing.photoBase64 == null && invitePhoto != null)
+
+            if (needsSync) {
+                val updates = mutableMapOf<String, Any>(
+                    "role" to expectedRole.value,
+                    "active" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (existing.phone == null && invitePhone != null) updates["phone"] = invitePhone
+                if (existing.whatsapp == null && inviteWhatsapp != null) updates["whatsapp"] = inviteWhatsapp
+                if (existing.photoBase64 == null && invitePhoto != null) updates["photoBase64"] = invitePhoto
+
+                docRef.update(updates).awaitWithTimeout(8000L, OperationType.UPDATE, userPath)
 
                 return Result.success(
                     AccessStatus.Authorized(
-                        existing.copy(role = expectedRole.value, active = true)
+                        existing.copy(
+                            role = expectedRole.value,
+                            active = true,
+                            phone = resolvedPhone,
+                            whatsapp = resolvedWhatsapp,
+                            photoBase64 = resolvedPhoto
+                        )
                     )
                 )
             }
@@ -451,7 +482,10 @@ class EvangelismRepository(
         gmail: String,
         role: UserRole,
         invitedByName: String,
-        existingUserUid: String?
+        existingUserUid: String?,
+        phone: String? = null,
+        whatsapp: String? = null,
+        photoBase64: String? = null
     ): Result<Unit> {
         val emailLower = gmail.trim().lowercase()
         val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
@@ -467,6 +501,19 @@ class EvangelismRepository(
             require(emailLower != SUPER_ADMIN_EMAIL) {
                 "No es posible registrar este correo."
             }
+            val cleanPhone = phone?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanWhatsapp = whatsapp?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            require(cleanPhone == null || cleanPhone.length in 5..30) {
+                "El teléfono debe tener entre 5 y 30 caracteres."
+            }
+            require(cleanWhatsapp == null || cleanWhatsapp.length in 5..30) {
+                "El WhatsApp debe tener entre 5 y 30 caracteres."
+            }
+            require(cleanPhoto == null || cleanPhoto.length <= MAX_PHOTO_BASE64_LENGTH) {
+                "La foto seleccionada supera el tamaño máximo permitido."
+            }
+
             val safeRole = if (role == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
             val cleanAuthor = invitedByName.trim().ifBlank { "Administrador" }.take(100)
 
@@ -480,39 +527,47 @@ class EvangelismRepository(
                 require(!isSelf || safeRole == currentStoredRole) {
                     "Por seguridad no puedes cambiar tu propio rol."
                 }
-                docRef.update(
-                    mapOf(
-                        "name" to cleanName,
-                        "role" to safeRole.value,
-                        "active" to true,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+                val updates = mutableMapOf<String, Any>(
+                    "name" to cleanName,
+                    "role" to safeRole.value,
+                    "active" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanPhone != null) updates["phone"] = cleanPhone
+                if (cleanWhatsapp != null) updates["whatsapp"] = cleanWhatsapp
+                if (cleanPhoto != null) updates["photoBase64"] = cleanPhoto
+
+                docRef.update(updates).awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
             } else {
-                docRef.set(
-                    mapOf(
-                        "email" to emailLower,
-                        "name" to cleanName,
-                        "role" to safeRole.value,
-                        "active" to true,
-                        "invitedByUid" to uid,
-                        "invitedByName" to cleanAuthor,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).awaitWithTimeout(2500L, OperationType.CREATE, invitePath)
+                val payload = mutableMapOf<String, Any?>(
+                    "email" to emailLower,
+                    "name" to cleanName,
+                    "role" to safeRole.value,
+                    "active" to true,
+                    "phone" to cleanPhone,
+                    "whatsapp" to cleanWhatsapp,
+                    "photoBase64" to cleanPhoto,
+                    "invitedByUid" to uid,
+                    "invitedByName" to cleanAuthor,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.set(payload).awaitWithTimeout(2500L, OperationType.CREATE, invitePath)
             }
 
             if (!existingUserUid.isNullOrBlank()) {
+                val userUpdates = mutableMapOf<String, Any>(
+                    "name" to cleanName,
+                    "role" to safeRole.value,
+                    "active" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanPhone != null) userUpdates["phone"] = cleanPhone
+                if (cleanWhatsapp != null) userUpdates["whatsapp"] = cleanWhatsapp
+                if (cleanPhoto != null) userUpdates["photoBase64"] = cleanPhoto
+
                 db.collection(USERS_COLLECTION).document(existingUserUid)
-                    .update(
-                        mapOf(
-                            "name" to cleanName,
-                            "role" to safeRole.value,
-                            "active" to true,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
+                    .update(userUpdates)
                     .awaitWithTimeout(2500L, OperationType.UPDATE, "$USERS_COLLECTION/$existingUserUid")
             }
 
@@ -521,6 +576,80 @@ class EvangelismRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Actualiza nombre, foto de perfil, teléfono y WhatsApp de un integrante o administrador.
+     */
+    suspend fun updateTeamMemberProfile(
+        emailKey: String,
+        name: String,
+        phone: String?,
+        whatsapp: String?,
+        photoBase64: String?,
+        existingUserUid: String?,
+        isSuperAdminSelf: Boolean = false
+    ): Result<Unit> {
+        val emailLower = emailKey.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim()
+            require(cleanName.length in 2..100) {
+                "El nombre debe tener entre 2 y 100 caracteres."
+            }
+            val cleanPhone = phone?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanWhatsapp = whatsapp?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            require(cleanPhone == null || cleanPhone.length in 5..30) {
+                "El teléfono debe tener entre 5 y 30 caracteres."
+            }
+            require(cleanWhatsapp == null || cleanWhatsapp.length in 5..30) {
+                "El WhatsApp debe tener entre 5 y 30 caracteres."
+            }
+            require(cleanPhoto == null || cleanPhoto.length <= MAX_PHOTO_BASE64_LENGTH) {
+                "La foto seleccionada supera el tamaño máximo permitido."
+            }
+
+            val updates = mapOf(
+                "name" to cleanName,
+                "phone" to (cleanPhone ?: FieldValue.delete()),
+                "whatsapp" to (cleanWhatsapp ?: FieldValue.delete()),
+                "photoBase64" to (cleanPhoto ?: FieldValue.delete()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (isSuperAdminSelf) {
+                val actorEmail = auth.currentUser?.email?.trim()?.lowercase()
+                require(actorEmail == SUPER_ADMIN_EMAIL && emailLower == SUPER_ADMIN_EMAIL) {
+                    "No es posible modificar este perfil."
+                }
+                db.collection(USERS_COLLECTION).document(uid)
+                    .update(updates)
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, "$USERS_COLLECTION/$uid")
+            } else {
+                require(emailLower != SUPER_ADMIN_EMAIL) {
+                    "No es posible modificar este acceso."
+                }
+                if (!existingUserUid.isNullOrBlank()) {
+                    val batch = db.batch()
+                    batch.update(db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower), updates)
+                    batch.update(db.collection(USERS_COLLECTION).document(existingUserUid), updates)
+                    batch.commit().awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+                } else {
+                    db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+                        .update(updates)
+                        .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+                }
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, invitePath)
             Result.failure(e)
         }
     }
@@ -929,6 +1058,7 @@ class EvangelismRepository(
         const val DECISIONS_COLLECTION = "decisions"
         const val AUTHORIZED_EMAILS_COLLECTION = "authorized_emails"
         const val SUPER_ADMIN_EMAIL = "wilfredorb@gmail.com"
+        const val MAX_PHOTO_BASE64_LENGTH = 100_000
         private val GMAIL_REGEX = Regex("^[a-z0-9._%+\\-]+@gmail\\.com$")
     }
 }

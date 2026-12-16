@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,16 +23,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -38,11 +44,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -54,24 +61,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.EvangelismRepository
 import com.example.model.AuthorizedEmail
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.ui.components.CreateTeamMemberDialog
+import com.example.ui.components.EditTeamContactDialog
 import com.example.ui.components.EmptyMinistryState
 import com.example.ui.theme.DawnAmber
 import com.example.ui.theme.DawnAmberContainer
 import com.example.ui.theme.DawnAmberContent
 import com.example.ui.theme.OliveSage
 import com.example.ui.theme.OliveSageContainer
+import com.example.util.MemberAvatar
+import com.example.util.WhatsAppHelper
+
+private data class EditContactTarget(
+    val email: String,
+    val name: String,
+    val phone: String?,
+    val whatsapp: String?,
+    val photoBase64: String?,
+    val roleLabel: String,
+    val existingUid: String?,
+    val isSuperAdminSelf: Boolean
+)
 
 @Composable
 fun TeamManagementScreen(
@@ -83,11 +103,35 @@ fun TeamManagementScreen(
     onInviteMember: (name: String, gmail: String, role: UserRole, existingUid: String?, onDone: () -> Unit) -> Unit,
     onUpdateAccess: (invite: AuthorizedEmail, role: UserRole, active: Boolean, existingUid: String?) -> Unit,
     onRemoveAccess: (invite: AuthorizedEmail, existingUid: String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currentUserProfile: UserProfile? = null,
+    onInviteMemberWithContact: ((
+        name: String,
+        gmail: String,
+        role: UserRole,
+        existingUid: String?,
+        phone: String?,
+        whatsapp: String?,
+        photoBase64: String?,
+        onDone: () -> Unit
+    ) -> Unit)? = null,
+    onUpdateMemberProfile: ((
+        emailKey: String,
+        name: String,
+        phone: String?,
+        whatsapp: String?,
+        photoBase64: String?,
+        existingUid: String?,
+        isSuperAdminSelf: Boolean,
+        onDone: () -> Unit
+    ) -> Unit)? = null,
+    onShowFeedback: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var inviteToDeactivate by remember { mutableStateOf<AuthorizedEmail?>(null) }
     var inviteToDelete by remember { mutableStateOf<AuthorizedEmail?>(null) }
+    var contactToEdit by remember { mutableStateOf<EditContactTarget?>(null) }
 
     val registeredUsers = (teamUsersState as? UiState.Success)?.data.orEmpty()
     val usersByEmail = remember(registeredUsers) {
@@ -98,10 +142,42 @@ fun TeamManagementScreen(
         CreateTeamMemberDialog(
             isSaving = isSaving,
             onDismiss = { showCreateDialog = false },
-            onConfirm = { name, gmail, role ->
+            onConfirm = { name, gmail, role, phone, whatsapp, photoBase64 ->
                 val existingUid = usersByEmail[gmail.trim().lowercase()]?.id
-                onInviteMember(name, gmail, role, existingUid) {
-                    showCreateDialog = false
+                if (onInviteMemberWithContact != null) {
+                    onInviteMemberWithContact(name, gmail, role, existingUid, phone, whatsapp, photoBase64) {
+                        showCreateDialog = false
+                    }
+                } else {
+                    onInviteMember(name, gmail, role, existingUid) {
+                        showCreateDialog = false
+                    }
+                }
+            }
+        )
+    }
+
+    contactToEdit?.let { target ->
+        EditTeamContactDialog(
+            email = target.email,
+            initialName = target.name,
+            initialPhone = target.phone,
+            initialWhatsapp = target.whatsapp,
+            initialPhotoBase64 = target.photoBase64,
+            roleLabel = target.roleLabel,
+            isSaving = isSaving,
+            onDismiss = { contactToEdit = null },
+            onConfirm = { updatedName, updatedPhone, updatedWhatsapp, updatedPhoto ->
+                onUpdateMemberProfile?.invoke(
+                    target.email,
+                    updatedName,
+                    updatedPhone,
+                    updatedWhatsapp,
+                    updatedPhoto,
+                    target.existingUid,
+                    target.isSuperAdminSelf
+                ) {
+                    contactToEdit = null
                 }
             }
         )
@@ -247,7 +323,7 @@ fun TeamManagementScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Solo las cuentas Gmail registradas aquí podrán iniciar sesión y capturar datos.",
+                    text = "Gestiona accesos Gmail, agrega fotos de perfil y números de teléfono o WhatsApp para comunicarte entre administradores.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -309,10 +385,30 @@ fun TeamManagementScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        // Solo el propio Super Administrador ve su tarjeta; otros roles no saben ni ven su acceso
                         if (isViewerSuperAdmin) {
                             item(key = "super_admin_banner") {
-                                SuperAdminCard()
+                                SuperAdminCard(
+                                    profile = currentUserProfile,
+                                    onEditContact = if (onUpdateMemberProfile != null) {
+                                        {
+                                            contactToEdit = EditContactTarget(
+                                                email = EvangelismRepository.SUPER_ADMIN_EMAIL,
+                                                name = currentUserProfile?.name?.takeIf { it.isNotBlank() }
+                                                    ?: "Super Administrador",
+                                                phone = currentUserProfile?.phone,
+                                                whatsapp = currentUserProfile?.whatsapp,
+                                                photoBase64 = currentUserProfile?.photoBase64,
+                                                roleLabel = UserRole.SUPER_ADMIN.labelEs,
+                                                existingUid = currentUserProfile?.id,
+                                                isSuperAdminSelf = true
+                                            )
+                                        }
+                                    } else null,
+                                    onCallClick = { phone -> openPhoneDialer(context, phone, onShowFeedback) },
+                                    onWhatsAppClick = { name, number ->
+                                        openTeamWhatsApp(context, name, number, onShowFeedback)
+                                    }
+                                )
                             }
                         }
 
@@ -331,13 +427,43 @@ fun TeamManagementScreen(
                                 val isCurrentUser = currentUserEmail.isNotBlank() &&
                                     emailLower == currentUserEmail.trim().lowercase()
                                 val linkedUser = usersByEmail[emailLower]
+                                val effectivePhoto = invite.photoBase64?.takeIf { it.isNotBlank() }
+                                    ?: linkedUser?.photoBase64?.takeIf { it.isNotBlank() }
+                                val effectivePhone = invite.phone?.takeIf { it.isNotBlank() }
+                                    ?: linkedUser?.phone?.takeIf { it.isNotBlank() }
+                                val effectiveWhatsappRaw = invite.whatsapp?.takeIf { it.isNotBlank() }
+                                    ?: linkedUser?.whatsapp?.takeIf { it.isNotBlank() }
+                                val effectiveWhatsapp = effectiveWhatsappRaw ?: effectivePhone
 
                                 AuthorizedMemberCard(
                                     invite = invite,
+                                    photoBase64 = effectivePhoto,
+                                    phone = effectivePhone,
+                                    whatsapp = effectiveWhatsapp,
                                     isSuperAdmin = isSuper,
                                     isCurrentUser = isCurrentUser,
                                     isLinkedAccount = linkedUser != null,
                                     isSaving = isSaving,
+                                    onEditContact = if (!isSuper && onUpdateMemberProfile != null) {
+                                        {
+                                            contactToEdit = EditContactTarget(
+                                                email = invite.email,
+                                                name = invite.name,
+                                                phone = effectivePhone,
+                                                whatsapp = effectiveWhatsappRaw,
+                                                photoBase64 = effectivePhoto,
+                                                roleLabel = invite.parsedRole.labelEs,
+                                                existingUid = linkedUser?.id,
+                                                isSuperAdminSelf = false
+                                            )
+                                        }
+                                    } else null,
+                                    onCallClick = effectivePhone?.let { number ->
+                                        { openPhoneDialer(context, number, onShowFeedback) }
+                                    },
+                                    onWhatsAppClick = effectiveWhatsapp?.let { number ->
+                                        { openTeamWhatsApp(context, invite.name, number, onShowFeedback) }
+                                    },
                                     onRoleChange = { newRole ->
                                         onUpdateAccess(invite, newRole, invite.active, linkedUser?.id)
                                     },
@@ -360,33 +486,85 @@ fun TeamManagementScreen(
 }
 
 @Composable
-private fun SuperAdminCard() {
+private fun SuperAdminCard(
+    profile: UserProfile?,
+    onEditContact: (() -> Unit)?,
+    onCallClick: (String) -> Unit,
+    onWhatsAppClick: (String, String) -> Unit
+) {
+    val displayName = profile?.name?.takeIf { it.isNotBlank() } ?: "Super Administrador"
+    val phone = profile?.phone?.takeIf { it.isNotBlank() }
+    val whatsapp = profile?.effectiveWhatsApp
+
     Card(
         colors = CardDefaults.cardColors(containerColor = DawnAmberContainer.copy(alpha = 0.55f)),
         border = BorderStroke(1.dp, DawnAmber),
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(16.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Shield,
-                contentDescription = null,
-                tint = DawnAmber,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "Super Administrador",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MemberAvatar(
+                    name = displayName,
+                    photoBase64 = profile?.photoBase64,
+                    accentColor = DawnAmber,
+                    containerColor = DawnAmberContainer,
+                    size = 54.dp,
+                    showCameraBadge = onEditContact != null,
+                    onClick = onEditContact
                 )
-                Text(
-                    text = EvangelismRepository.SUPER_ADMIN_EMAIL,
-                    style = MaterialTheme.typography.bodySmall
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = DawnAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Super Administrador",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = EvangelismRepository.SUPER_ADMIN_EMAIL,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DawnAmberContent
+                    )
+                }
+                if (onEditContact != null) {
+                    IconButton(
+                        onClick = onEditContact,
+                        modifier = Modifier.testTag("edit_super_admin_contact_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Editar foto y contacto",
+                            tint = DawnAmber
+                        )
+                    }
+                }
+            }
+
+            if (phone != null || whatsapp != null) {
+                MemberContactActionBar(
+                    email = EvangelismRepository.SUPER_ADMIN_EMAIL,
+                    phone = phone,
+                    whatsapp = whatsapp,
+                    onCallClick = phone?.let { p -> { onCallClick(p) } },
+                    onWhatsAppClick = whatsapp?.let { w -> { onWhatsAppClick(displayName, w) } },
+                    onEditClick = null
                 )
             }
         }
@@ -397,14 +575,24 @@ private fun SuperAdminCard() {
 @Composable
 private fun AuthorizedMemberCard(
     invite: AuthorizedEmail,
+    photoBase64: String?,
+    phone: String?,
+    whatsapp: String?,
     isSuperAdmin: Boolean,
     isCurrentUser: Boolean,
     isLinkedAccount: Boolean,
     isSaving: Boolean,
+    onEditContact: (() -> Unit)?,
+    onCallClick: (() -> Unit)?,
+    onWhatsAppClick: (() -> Unit)?,
     onRoleChange: (UserRole) -> Unit,
     onActiveToggle: (Boolean) -> Unit,
     onDelete: () -> Unit
 ) {
+    val isLeaderRole = invite.parsedRole.isAdminOrAbove
+    val avatarAccent = if (isLeaderRole) DawnAmber else MaterialTheme.colorScheme.primary
+    val avatarContainer = if (isLeaderRole) DawnAmberContainer else MaterialTheme.colorScheme.primaryContainer
+
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (isSuperAdmin) {
@@ -421,25 +609,40 @@ private fun AuthorizedMemberCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                MemberAvatar(
+                    name = invite.name,
+                    photoBase64 = photoBase64,
+                    accentColor = avatarAccent,
+                    containerColor = avatarContainer,
+                    size = 54.dp,
+                    showCameraBadge = onEditContact != null,
+                    onClick = onEditContact,
+                    modifier = Modifier.testTag("member_avatar_${invite.email}")
+                )
+
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
                             text = if (isCurrentUser) "${invite.name} (Tú)" else invite.name,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             color = if (isLinkedAccount || isSuperAdmin) OliveSageContainer else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = if (isLinkedAccount || isSuperAdmin) OliveSage else MaterialTheme.colorScheme.onSurfaceVariant,
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = if (isLinkedAccount || isSuperAdmin) "Cuenta vinculada" else "Pendiente de ingreso",
+                                text = if (isLinkedAccount || isSuperAdmin) "Vinculada" else "Pendiente",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -450,7 +653,9 @@ private fun AuthorizedMemberCard(
                     Text(
                         text = invite.email,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -482,6 +687,17 @@ private fun AuthorizedMemberCard(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            MemberContactActionBar(
+                email = invite.email,
+                phone = phone,
+                whatsapp = whatsapp,
+                onCallClick = onCallClick,
+                onWhatsAppClick = onWhatsAppClick,
+                onEditClick = onEditContact
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -566,168 +782,153 @@ private fun AuthorizedMemberCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CreateTeamMemberDialog(
-    isSaving: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (name: String, gmail: String, role: UserRole) -> Unit
+private fun MemberContactActionBar(
+    email: String,
+    phone: String?,
+    whatsapp: String?,
+    onCallClick: (() -> Unit)?,
+    onWhatsAppClick: (() -> Unit)?,
+    onEditClick: (() -> Unit)?
 ) {
-    var name by remember { mutableStateOf("") }
-    var gmail by remember { mutableStateOf("") }
-    var selectedRole by remember { mutableStateOf(UserRole.MEMBER) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    val gmailRegex = remember { Regex("^[a-z0-9._%+\\-]+@gmail\\.com$") }
-
-    AlertDialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        title = { Text("Crear integrante del equipo") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Autoriza una cuenta @gmail.com para que pueda entrar y registrar decisiones.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (phone != null || whatsapp != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Phone,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
                 )
-
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        errorMsg = null
-                    },
-                    label = { Text("Nombre completo *") },
-                    placeholder = { Text("Ej. Sofía Mendoza") },
-                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Words,
-                        imeAction = ImeAction.Next
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("invite_name_input")
-                )
-
-                OutlinedTextField(
-                    value = gmail,
-                    onValueChange = {
-                        gmail = it
-                        errorMsg = null
-                    },
-                    label = { Text("Cuenta Gmail *") },
-                    placeholder = { Text("ejemplo@gmail.com") },
-                    leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Done
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("invite_gmail_input")
-                )
-
-                Text(
-                    text = "Selecciona el rol",
-                    style = MaterialTheme.typography.labelLarge
-                )
-
-                RoleOptionCard(
-                    title = "Colaborador",
-                    description = "Registra decisiones y da seguimiento a las propias o asignadas.",
-                    selected = selectedRole == UserRole.MEMBER,
-                    onClick = { selectedRole = UserRole.MEMBER },
-                    modifier = Modifier.testTag("role_option_member")
-                )
-
-                RoleOptionCard(
-                    title = "Administrador",
-                    description = "Acceso total: métricas, asignación de equipo, CSV y crear usuarios.",
-                    selected = selectedRole == UserRole.LEADER,
-                    onClick = { selectedRole = UserRole.LEADER },
-                    modifier = Modifier.testTag("role_option_admin")
-                )
-
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val cleanName = name.trim()
-                    val cleanMail = gmail.trim().lowercase()
-                    when {
-                        cleanName.length < 2 ->
-                            errorMsg = "Ingresa el nombre completo (mínimo 2 caracteres)."
-                        !gmailRegex.matches(cleanMail) ->
-                            errorMsg = "Debe ser una cuenta @gmail.com válida."
-                        cleanMail == EvangelismRepository.SUPER_ADMIN_EMAIL ->
-                            errorMsg = "No es posible registrar este correo."
-                        else -> onConfirm(cleanName, cleanMail, selectedRole)
+                val infoText = buildString {
+                    if (phone != null) append("Tel: $phone")
+                    if (whatsapp != null && whatsapp != phone) {
+                        if (isNotEmpty()) append(" · ")
+                        append("WhatsApp: $whatsapp")
+                    } else if (phone == null && whatsapp != null) {
+                        append("WhatsApp: $whatsapp")
                     }
-                },
-                enabled = !isSaving,
-                modifier = Modifier.testTag("confirm_create_member_button")
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("Autorizar acceso")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSaving
-            ) {
-                Text("Cancelar")
+                Text(
+                    text = infoText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-    )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (onCallClick != null) {
+                OutlinedButton(
+                    onClick = onCallClick,
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("call_member_$email")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Llamar")
+                }
+            }
+
+            if (onWhatsAppClick != null) {
+                FilledTonalButton(
+                    onClick = onWhatsAppClick,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = OliveSageContainer,
+                        contentColor = OliveSage
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("whatsapp_member_$email")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Chat,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("WhatsApp")
+                }
+            }
+
+            if (onEditClick != null) {
+                OutlinedButton(
+                    onClick = onEditClick,
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("edit_member_contact_$email")
+                ) {
+                    Icon(
+                        imageVector = if (phone == null && whatsapp == null) {
+                            Icons.Rounded.AddAPhoto
+                        } else {
+                            Icons.Rounded.Edit
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (phone == null && whatsapp == null) "Foto y contacto" else "Editar"
+                    )
+                }
+            }
+        }
+    }
 }
 
-@Composable
-private fun RoleOptionCard(
-    title: String,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun openPhoneDialer(
+    context: Context,
+    rawPhone: String,
+    onShowFeedback: (String) -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.small,
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ),
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-        ),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+    val cleanTel = rawPhone.trim().filter { it.isDigit() || it == '+' }
+    if (cleanTel.length < 5) {
+        onShowFeedback("El número de teléfono no es válido para llamar.")
+        return
+    }
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanTel")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        onShowFeedback("No se encontró una aplicación de teléfono disponible.")
+    }
+}
+
+private fun openTeamWhatsApp(
+    context: Context,
+    memberName: String,
+    rawNumber: String,
+    onShowFeedback: (String) -> Unit
+) {
+    val firstName = memberName.trim().substringBefore(" ").ifBlank { "equipo" }
+    WhatsAppHelper.openWhatsAppChat(
+        context = context,
+        rawPhone = rawNumber,
+        message = "¡Hola $firstName! Te escribo desde Red Evangelismo."
+    ).onFailure { err ->
+        onShowFeedback(err.localizedMessage ?: "No se pudo abrir WhatsApp.")
     }
 }

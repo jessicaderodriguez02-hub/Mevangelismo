@@ -660,7 +660,7 @@ fun DecisionDetailScreen(
                                         OutlinedTextField(
                                             value = noteText,
                                             onValueChange = { noteText = it },
-                                            placeholder = { Text("Ej. Respondió llamada, invitada al grupo...") },
+                                            placeholder = { Text("Ej. Respondió llamada, invitada a la semilla...") },
                                             maxLines = 3,
                                             modifier = Modifier
                                                 .weight(1f)

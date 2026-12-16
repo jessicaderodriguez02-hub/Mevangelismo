@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -60,7 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -133,20 +134,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val activeAuth = remember { Firebase.auth }
+    var currentUser by remember { mutableStateOf(activeAuth.currentUser) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(activeAuth) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        activeAuth.addAuthStateListener(listener)
+        onDispose { activeAuth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
     if (user == null) {
         AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+            onAuthSuccess = { currentUser = activeAuth.currentUser }
         )
     } else {
         val uid = user.uid
@@ -176,9 +178,11 @@ private fun EvangelismoShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val db = FirestoreProvider.getDatabase(app)
                 MinistryViewModel(
-                    repository = EvangelismRepository(db),
+                    repositoryProvider = {
+                        val db = FirestoreProvider.getDatabase(app)
+                        EvangelismRepository(db)
+                    },
                     currentUserId = currentUserId
                 )
             }
@@ -377,10 +381,20 @@ private fun EvangelismoShell(
 
             val teamList = (teamMembersState as? UiState.Success)?.data.orEmpty()
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val useNavRail = maxWidth >= 840.dp
-                val isImeVisible = WindowInsets.isImeVisible
+            val density = LocalDensity.current
+            var useNavRail by remember { mutableStateOf(false) }
 
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { size ->
+                        val widthDp = with(density) { size.width.toDp() }
+                        val shouldUseRail = widthDp >= 840.dp
+                        if (useNavRail != shouldUseRail) {
+                            useNavRail = shouldUseRail
+                        }
+                    }
+            ) {
                 Scaffold(
                     contentWindowInsets = WindowInsets.safeDrawing,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -431,6 +445,7 @@ private fun EvangelismoShell(
                         }
                     },
                     bottomBar = {
+                        val isImeVisible = WindowInsets.isImeVisible
                         if (!useNavRail && !isDetailScreen && !isImeVisible) {
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surface
@@ -548,7 +563,11 @@ private fun EvangelismoShell(
                                         isSaving = isSaving,
                                         onInviteMember = viewModel::inviteTeamMember,
                                         onUpdateAccess = viewModel::updateAuthorizedAccess,
-                                        onRemoveAccess = viewModel::removeAuthorizedAccess
+                                        onRemoveAccess = viewModel::removeAuthorizedAccess,
+                                        currentUserProfile = profile,
+                                        onInviteMemberWithContact = viewModel::inviteTeamMember,
+                                        onUpdateMemberProfile = viewModel::updateTeamMemberProfile,
+                                        onShowFeedback = viewModel::showFeedback
                                     )
                                 }
 

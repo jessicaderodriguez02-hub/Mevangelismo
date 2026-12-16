@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,18 +45,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -94,7 +99,26 @@ fun AuthScreen(
         )
     }
 
+    val sanctuaryBitmap by produceState<ImageBitmap?>(initialValue = null, context) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val options = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inSampleSize = 2
+                }
+                BitmapFactory.decodeResource(
+                    context.resources,
+                    R.drawable.img_welcome_sanctuary,
+                    options
+                )?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
     LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        kotlinx.coroutines.delay(350L)
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -145,15 +169,30 @@ fun AuthScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_welcome_sanctuary),
-                                contentDescription = "Ilustración de bienvenida del Ministerio de Evangelismo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(200.dp)
-                                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                            )
+                            val loadedBitmap = sanctuaryBitmap
+                            if (loadedBitmap != null) {
+                                Image(
+                                    bitmap = loadedBitmap,
+                                    contentDescription = "Ilustración de bienvenida del Ministerio de Evangelismo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(200.dp)
+                                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(200.dp)
+                                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(AzurePrimaryContainer, DeepNavySurface)
+                                            )
+                                        )
+                                )
+                            }
                             Surface(
                                 color = AzurePrimaryContainer.copy(alpha = 0.92f),
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
