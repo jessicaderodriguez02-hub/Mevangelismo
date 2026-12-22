@@ -228,8 +228,16 @@ fun CreateTeamMemberDialog(
                 )
 
                 RoleOptionCard(
+                    title = "Líder de Semilla",
+                    description = "Ve informes de crecimiento de su semilla; edita y elimina solo los registros que él agregó.",
+                    selected = selectedRole == UserRole.SEMILLA_LEADER,
+                    onClick = { selectedRole = UserRole.SEMILLA_LEADER },
+                    modifier = Modifier.testTag("role_option_semilla_leader")
+                )
+
+                RoleOptionCard(
                     title = "Administrador",
-                    description = "Acceso total: métricas, asignación de equipo, CSV y crear usuarios.",
+                    description = "Acceso total: métricas, semillas, asignación de equipo, CSV y crear usuarios.",
                     selected = selectedRole == UserRole.LEADER,
                     onClick = { selectedRole = UserRole.LEADER },
                     modifier = Modifier.testTag("role_option_admin")

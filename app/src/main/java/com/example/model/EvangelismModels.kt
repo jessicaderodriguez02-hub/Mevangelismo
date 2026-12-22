@@ -13,15 +13,23 @@ import java.util.Date
 enum class UserRole(val value: String, val labelEs: String) {
     SUPER_ADMIN("super_admin", "Super Administrador"),
     LEADER("leader", "Administrador"),
+    SEMILLA_LEADER("semilla_leader", "Líder de Semilla"),
     MEMBER("member", "Colaborador");
 
     val isAdminOrAbove: Boolean
         get() = this == SUPER_ADMIN || this == LEADER
 
+    val isSemillaLeader: Boolean
+        get() = this == SEMILLA_LEADER
+
+    val canDeleteOwnDecisions: Boolean
+        get() = isAdminOrAbove || this == SEMILLA_LEADER
+
     companion object {
         fun fromRaw(raw: String?): UserRole = when (raw?.lowercase()) {
             "super_admin" -> SUPER_ADMIN
             "leader", "admin" -> LEADER
+            "semilla_leader", "lider_semilla" -> SEMILLA_LEADER
             else -> MEMBER
         }
     }
@@ -156,6 +164,10 @@ data class Decision(
     val registeredByName: String = "",
     val assignedToUid: String? = null,
     val assignedToName: String? = null,
+    val semillaId: String? = null,
+    val semillaName: String? = null,
+    val semillaLatitude: Double? = null,
+    val semillaLongitude: Double? = null,
     val followUpStatus: String = FollowUpStatus.NEW.value,
     val followUpNotes: List<FollowUpNote> = emptyList(),
     val registeredAtMillis: Long? = null,
@@ -185,6 +197,10 @@ data class DecisionDraft(
     val eventOrService: String,
     val prayerRequest: String?,
     val selfAssign: Boolean = false,
+    val semillaId: String? = null,
+    val semillaName: String? = null,
+    val semillaLatitude: Double? = null,
+    val semillaLongitude: Double? = null,
     val registeredAtMillis: Long = System.currentTimeMillis()
 )
 

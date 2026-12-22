@@ -107,12 +107,19 @@ fun DecisionDetailScreen(
         decisionType: DecisionType,
         eventOrService: String,
         prayerRequest: String?,
+        semillaId: String?,
+        semillaName: String?,
+        semillaLatitude: Double?,
+        semillaLongitude: Double?,
+        previousDecisionType: DecisionType?,
+        previousSemillaId: String?,
         onDone: () -> Unit
     ) -> Unit,
     onAddNote: (Decision, String, onDone: () -> Unit) -> Unit,
     onDeleteNote: (Decision, String) -> Unit,
     onAssignMember: (String, UserProfile?) -> Unit,
-    onDeleteDecision: (String, onDone: () -> Unit) -> Unit
+    onDeleteDecision: (String, String?, DecisionType?, onDone: () -> Unit) -> Unit,
+    semillas: List<com.example.model.Semilla> = emptyList()
 ) {
     val context = LocalContext.current
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
@@ -147,29 +154,36 @@ fun DecisionDetailScreen(
                 actions = {
                     val decision = (decisionState as? UiState.Success)?.data
                     if (decision != null) {
-                        IconButton(
-                            onClick = { showEditDialog = true },
-                            enabled = !isSaving,
-                            modifier = Modifier.testTag("detail_edit_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Modificar ficha",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                        val canEdit = role.isAdminOrAbove ||
+                            (role.isSemillaLeader && decision.registeredByUid == currentUserId) ||
+                            (role == UserRole.MEMBER && (decision.registeredByUid == currentUserId || decision.assignedToUid == currentUserId))
+                        val canDelete = role.isAdminOrAbove ||
+                            (role.isSemillaLeader && decision.registeredByUid == currentUserId)
+                        if (canEdit) {
+                            IconButton(
+                                onClick = { showEditDialog = true },
+                                enabled = !isSaving,
+                                modifier = Modifier.testTag("detail_edit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Modificar ficha",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                    }
-                    if (role.isAdminOrAbove && decision != null) {
-                        IconButton(
-                            onClick = { showDeleteDialog = true },
-                            enabled = !isSaving,
-                            modifier = Modifier.testTag("detail_delete_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Eliminar registro",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (canDelete) {
+                            IconButton(
+                                onClick = { showDeleteDialog = true },
+                                enabled = !isSaving,
+                                modifier = Modifier.testTag("detail_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Eliminar registro",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -218,12 +232,29 @@ fun DecisionDetailScreen(
                         )
                     }
 
-                    if (showEditDialog) {
+                    val canEditDecision = role.isAdminOrAbove ||
+                        (role.isSemillaLeader && decision.registeredByUid == currentUserId) ||
+                        (role == UserRole.MEMBER && (decision.registeredByUid == currentUserId || decision.assignedToUid == currentUserId))
+                    val canDeleteDecision = role.isAdminOrAbove ||
+                        (role.isSemillaLeader && decision.registeredByUid == currentUserId)
+                    val editableSemillas = remember(semillas, role, currentUserId) {
+                        if (role.isSemillaLeader) {
+                            semillas.filter { it.leaderUid == currentUserId }
+                        } else {
+                            semillas
+                        }
+                    }
+                    val liveSemilla = remember(semillas, decision.semillaId) {
+                        decision.semillaId?.let { id -> semillas.firstOrNull { it.id == id } }
+                    }
+
+                    if (showEditDialog && canEditDecision) {
                         EditDecisionDialog(
                             decision = decision,
                             isSaving = isSaving,
+                            semillas = editableSemillas,
                             onDismiss = { showEditDialog = false },
-                            onSave = { fullName, phone, email, address, ageRange, decisionType, eventOrService, prayerRequest ->
+                            onSave = { fullName, phone, email, address, ageRange, decisionType, eventOrService, prayerRequest, semillaId, semillaName, semillaLat, semillaLng ->
                                 onUpdateDetails(
                                     decision.id,
                                     fullName,
@@ -233,7 +264,13 @@ fun DecisionDetailScreen(
                                     ageRange,
                                     decisionType,
                                     eventOrService,
-                                    prayerRequest
+                                    prayerRequest,
+                                    semillaId,
+                                    semillaName,
+                                    semillaLat,
+                                    semillaLng,
+                                    decision.parsedDecisionType,
+                                    decision.semillaId
                                 ) {
                                     showEditDialog = false
                                 }
@@ -278,7 +315,12 @@ fun DecisionDetailScreen(
                                 Button(
                                     onClick = {
                                         showDeleteDialog = false
-                                        onDeleteDecision(decision.id, onBack)
+                                        onDeleteDecision(
+                                            decision.id,
+                                            decision.semillaId,
+                                            decision.parsedDecisionType,
+                                            onBack
+                                        )
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error
@@ -296,7 +338,7 @@ fun DecisionDetailScreen(
                     }
 
                     val statusLockedForMember =
-                        !role.isAdminOrAbove && decision.parsedStatus == FollowUpStatus.CONNECTED
+                        !canEditDecision || (!role.isAdminOrAbove && decision.parsedStatus == FollowUpStatus.CONNECTED)
 
                     Box(
                         contentAlignment = Alignment.TopCenter,
@@ -363,6 +405,48 @@ fun DecisionDetailScreen(
                                         icon = Icons.Rounded.LocationOn,
                                         text = "Dirección: ${decision.address?.takeIf { it.isNotBlank() } ?: "Sin especificar"}"
                                     )
+                                    decision.semillaName?.takeIf { it.isNotBlank() }?.let { semName ->
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        val renamedNote = if (liveSemilla != null && liveSemilla.name != semName) {
+                                            " (antes \"$semName\" · ahora \"${liveSemilla.name}\")"
+                                        } else {
+                                            ""
+                                        }
+                                        InfoRow(
+                                            icon = Icons.Rounded.LocationOn,
+                                            text = "Semilla: $semName$renamedNote"
+                                        )
+                                    }
+                                    if (decision.semillaLatitude != null && decision.semillaLongitude != null) {
+                                        val movedSemilla = liveSemilla != null && (
+                                            kotlin.math.abs(liveSemilla.latitude - decision.semillaLatitude) > 0.00015 ||
+                                                kotlin.math.abs(liveSemilla.longitude - decision.semillaLongitude) > 0.00015
+                                            )
+                                        val latFmt = com.example.model.SemillaGeo.formatCoord(decision.semillaLatitude)
+                                        val lngFmt = com.example.model.SemillaGeo.formatCoord(decision.semillaLongitude)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        InfoRow(
+                                            icon = Icons.Rounded.LocationOn,
+                                            text = if (movedSemilla) {
+                                                "Ubicación histórica conservada: $latFmt, $lngFmt"
+                                            } else {
+                                                "Coordenadas guardadas: $latFmt, $lngFmt"
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                val label = Uri.encode("${decision.semillaName ?: "Semilla"} (registro histórico)")
+                                                val geoUri = Uri.parse("geo:${decision.semillaLatitude},${decision.semillaLongitude}?q=${decision.semillaLatitude},${decision.semillaLongitude}($label)")
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
+                                            },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Ver punto histórico en mapa")
+                                        }
+                                    }
 
                                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -417,48 +501,74 @@ fun DecisionDetailScreen(
 
                                     Spacer(modifier = Modifier.height(10.dp))
 
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { showEditDialog = true },
-                                            enabled = !isSaving,
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp)
-                                                .testTag("card_edit_button")
+                                    if (canEditDecision || canDeleteDecision) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Modificar datos")
-                                        }
+                                            if (canEditDecision) {
+                                                OutlinedButton(
+                                                    onClick = { showEditDialog = true },
+                                                    enabled = !isSaving,
+                                                    shape = MaterialTheme.shapes.medium,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("card_edit_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Edit,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Modificar datos")
+                                                }
+                                            }
 
-                                        if (role.isAdminOrAbove) {
-                                            OutlinedButton(
-                                                onClick = { showDeleteDialog = true },
-                                                enabled = !isSaving,
-                                                shape = MaterialTheme.shapes.medium,
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = MaterialTheme.colorScheme.error
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(44.dp)
-                                                    .testTag("card_delete_button")
+                                            if (canDeleteDecision) {
+                                                OutlinedButton(
+                                                    onClick = { showDeleteDialog = true },
+                                                    enabled = !isSaving,
+                                                    shape = MaterialTheme.shapes.medium,
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = MaterialTheme.colorScheme.error
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("card_delete_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Eliminar ficha")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(10.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    Icons.Rounded.Lock,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp)
                                                 )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Eliminar ficha")
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Solo quien agregó este registro o un Administrador puede modificarlo o eliminarlo.",
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
                                             }
                                         }
                                     }
@@ -606,7 +716,11 @@ fun DecisionDetailScreen(
                                                 )
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text(
-                                                    text = "Ya está en estado Semilla. Solo un líder puede reabrir este estado.",
+                                                    text = if (!canEditDecision) {
+                                                        "No tienes permiso para cambiar el estado de este registro."
+                                                    } else {
+                                                        "Ya está en estado Semilla. Solo un líder puede reabrir este estado."
+                                                    },
                                                     style = MaterialTheme.typography.bodySmall
                                                 )
                                             }
@@ -673,7 +787,7 @@ fun DecisionDetailScreen(
                                                     onAddNote(decision, trimmed) { noteText = "" }
                                                 }
                                             },
-                                            enabled = !isSaving && noteText.trim().length >= 2 && decision.followUpNotes.size < 30,
+                                            enabled = !isSaving && canEditDecision && noteText.trim().length >= 2 && decision.followUpNotes.size < 30,
                                             modifier = Modifier
                                                 .size(48.dp)
                                                 .testTag("send_note_button")

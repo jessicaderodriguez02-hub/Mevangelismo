@@ -274,11 +274,11 @@ class ExampleRobolectricTest {
           isSaving = false,
           onBack = {},
           onStatusChange = { _, _ -> },
-          onUpdateDetails = { _, _, _, _, _, _, _, _, _, _ -> },
+          onUpdateDetails = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
           onAddNote = { _, _, _ -> },
           onDeleteNote = { _, _ -> },
           onAssignMember = { _, _ -> },
-          onDeleteDecision = { _, _ -> }
+          onDeleteDecision = { _, _, _, _ -> }
         )
       }
     }

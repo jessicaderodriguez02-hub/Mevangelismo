@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Phone
@@ -590,8 +591,17 @@ private fun AuthorizedMemberCard(
     onDelete: () -> Unit
 ) {
     val isLeaderRole = invite.parsedRole.isAdminOrAbove
-    val avatarAccent = if (isLeaderRole) DawnAmber else MaterialTheme.colorScheme.primary
-    val avatarContainer = if (isLeaderRole) DawnAmberContainer else MaterialTheme.colorScheme.primaryContainer
+    val isSemillaLeaderRole = invite.parsedRole.isSemillaLeader
+    val avatarAccent = when {
+        isLeaderRole -> DawnAmber
+        isSemillaLeaderRole -> OliveSage
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val avatarContainer = when {
+        isLeaderRole -> DawnAmberContainer
+        isSemillaLeaderRole -> OliveSageContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
 
     Card(
         colors = CardDefaults.cardColors(
@@ -742,6 +752,20 @@ private fun AuthorizedMemberCard(
                         },
                         label = { Text("Colaborador") },
                         modifier = Modifier.testTag("role_chip_member_${invite.email}")
+                    )
+                    FilterChip(
+                        selected = invite.parsedRole == UserRole.SEMILLA_LEADER,
+                        enabled = !isSaving && !isCurrentUser,
+                        onClick = {
+                            if (!isCurrentUser && invite.parsedRole != UserRole.SEMILLA_LEADER) {
+                                onRoleChange(UserRole.SEMILLA_LEADER)
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Home, contentDescription = null)
+                        },
+                        label = { Text("Líder de Semilla") },
+                        modifier = Modifier.testTag("role_chip_semilla_leader_${invite.email}")
                     )
                     FilterChip(
                         selected = invite.parsedRole == UserRole.LEADER,

@@ -95,7 +95,9 @@ fun QuickRegisterScreen(
     isSaving: Boolean,
     onSubmitDecision: (DecisionDraft, onSuccess: (decisionId: String) -> Unit) -> Unit,
     onViewDecision: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    semillas: List<com.example.model.Semilla> = emptyList(),
+    defaultSemillaId: String? = null
 ) {
     var selectedType by remember { mutableStateOf(DecisionType.ACCEPTANCE) }
     var fullName by remember { mutableStateOf("") }
@@ -109,6 +111,8 @@ fun QuickRegisterScreen(
     }
     var eventOrService by remember { mutableStateOf(STANDARD_EVENT_ACTIVITIES.first()) }
     var isCustomEventSelected by remember { mutableStateOf(false) }
+    var selectedSemilla by remember { mutableStateOf<com.example.model.Semilla?>(null) }
+    var userTouchedSemilla by remember(defaultSemillaId) { mutableStateOf(false) }
     var prayerRequest by remember { mutableStateOf("") }
     var selfAssign by remember { mutableStateOf(true) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -124,6 +128,18 @@ fun QuickRegisterScreen(
         while (true) {
             currentTimestampMillis = System.currentTimeMillis()
             delay(15_000L)
+        }
+    }
+
+    LaunchedEffect(semillas, defaultSemillaId) {
+        val defaultMatch = defaultSemillaId?.let { id ->
+            semillas.firstOrNull { it.id == id }
+        }
+        val currentSelected = selectedSemilla
+        if (!userTouchedSemilla) {
+            selectedSemilla = defaultMatch
+        } else if (currentSelected != null) {
+            selectedSemilla = semillas.firstOrNull { it.id == currentSelected.id }
         }
     }
 
@@ -167,6 +183,10 @@ fun QuickRegisterScreen(
                     eventOrService = cleanEvent,
                     prayerRequest = prayerRequest,
                     selfAssign = selfAssign,
+                    semillaId = selectedSemilla?.id,
+                    semillaName = selectedSemilla?.name,
+                    semillaLatitude = selectedSemilla?.latitude,
+                    semillaLongitude = selectedSemilla?.longitude,
                     registeredAtMillis = captureMillis
                 )
                 onSubmitDecision(draft) { decisionId ->
@@ -502,6 +522,41 @@ fun QuickRegisterScreen(
                                 .fillMaxWidth()
                                 .testTag("decision_event_input")
                         )
+                    }
+
+                    if (semillas.isNotEmpty()) {
+                        Column {
+                            Text(
+                                text = "Semilla / Grupo en hogar (opcional)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedSemilla == null,
+                                    onClick = {
+                                        userTouchedSemilla = true
+                                        selectedSemilla = null
+                                    },
+                                    label = { Text("Ninguna") }
+                                )
+                                semillas.forEach { sem ->
+                                    FilterChip(
+                                        selected = selectedSemilla?.id == sem.id,
+                                        onClick = {
+                                            userTouchedSemilla = true
+                                            selectedSemilla = if (selectedSemilla?.id == sem.id) null else sem
+                                        },
+                                        label = { Text("${sem.name} (${sem.zone})") },
+                                        modifier = Modifier.testTag("register_semilla_chip_${sem.id}")
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     OutlinedTextField(

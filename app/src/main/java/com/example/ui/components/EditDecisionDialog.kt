@@ -53,6 +53,7 @@ fun EditDecisionDialog(
     decision: Decision,
     isSaving: Boolean,
     onDismiss: () -> Unit,
+    semillas: List<com.example.model.Semilla> = emptyList(),
     onSave: (
         fullName: String,
         phone: String,
@@ -61,7 +62,11 @@ fun EditDecisionDialog(
         ageRange: String?,
         decisionType: DecisionType,
         eventOrService: String,
-        prayerRequest: String?
+        prayerRequest: String?,
+        semillaId: String?,
+        semillaName: String?,
+        semillaLatitude: Double?,
+        semillaLongitude: Double?
     ) -> Unit
 ) {
     var fullName by remember(decision.id) { mutableStateOf(decision.fullName) }
@@ -71,6 +76,10 @@ fun EditDecisionDialog(
     var ageRange by remember(decision.id) { mutableStateOf(decision.ageRange) }
     var decisionType by remember(decision.id) { mutableStateOf(decision.parsedDecisionType) }
     var eventOrService by remember(decision.id) { mutableStateOf(decision.eventOrService) }
+    var selectedSemillaId by remember(decision.id) { mutableStateOf(decision.semillaId) }
+    var selectedSemillaName by remember(decision.id) { mutableStateOf(decision.semillaName) }
+    var selectedSemillaLat by remember(decision.id) { mutableStateOf(decision.semillaLatitude) }
+    var selectedSemillaLng by remember(decision.id) { mutableStateOf(decision.semillaLongitude) }
     var prayerRequest by remember(decision.id) { mutableStateOf(decision.prayerRequest.orEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -254,6 +263,60 @@ fun EditDecisionDialog(
                     )
                 }
 
+                if (semillas.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Semilla / Grupo en hogar (opcional)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedSemillaId == null,
+                                onClick = {
+                                    selectedSemillaId = null
+                                    selectedSemillaName = null
+                                    selectedSemillaLat = null
+                                    selectedSemillaLng = null
+                                },
+                                label = { Text("Ninguna") }
+                            )
+                            semillas.forEach { sem ->
+                                FilterChip(
+                                    selected = selectedSemillaId == sem.id,
+                                    onClick = {
+                                        selectedSemillaId = sem.id
+                                        if (sem.id == decision.semillaId) {
+                                            // Preserva nombre y coordenadas históricas del registro original
+                                            selectedSemillaName = decision.semillaName ?: sem.name
+                                            selectedSemillaLat = decision.semillaLatitude
+                                            selectedSemillaLng = decision.semillaLongitude
+                                        } else {
+                                            selectedSemillaName = sem.name
+                                            selectedSemillaLat = sem.latitude
+                                            selectedSemillaLng = sem.longitude
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            if (sem.id == decision.semillaId &&
+                                                !decision.semillaName.isNullOrBlank() &&
+                                                decision.semillaName != sem.name
+                                            ) {
+                                                "${decision.semillaName} (actual: ${sem.name})"
+                                            } else {
+                                                sem.name
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = prayerRequest,
                     onValueChange = { prayerRequest = it },
@@ -303,7 +366,11 @@ fun EditDecisionDialog(
                             ageRange,
                             decisionType,
                             cleanEvent,
-                            prayerRequest.trim().ifEmpty { null }
+                            prayerRequest.trim().ifEmpty { null },
+                            selectedSemillaId,
+                            selectedSemillaName,
+                            selectedSemillaLat,
+                            selectedSemillaLng
                         )
                     }
                 },

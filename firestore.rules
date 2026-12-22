@@ -77,26 +77,42 @@ service cloud.firestore {
       return get(userDocPath()).data;
     }
 
-    // Super Administrador o Administrador activo con invitación vigente
-    function isActiveLeader() {
-      return isSignedIn() && (
-        isSuperAdmin() ||
-        (hasActiveInvite()
-          && userDocExists()
-          && userDoc().active == true
-          && userDoc().role in ['leader', 'super_admin'])
-      );
+    function hasValidTeamUser() {
+      return hasVerifiedEmail()
+        && exists(inviteDocPath(authEmailLower()))
+        && get(inviteDocPath(authEmailLower())).data.active == true
+        && exists(userDocPath())
+        && get(userDocPath()).data.active == true;
     }
 
-    // Cualquier integrante autorizado (Super Admin, Administrador o Colaborador activo)
+    function currentUserRole() {
+      return get(userDocPath()).data.role;
+    }
+
+    // Super Administrador o Administrador activo con invitación vigente
+    function isActiveLeader() {
+      return isSuperAdmin() || (hasValidTeamUser() && currentUserRole() in ['leader', 'super_admin']);
+    }
+
+    // Líder de Semilla activo con invitación vigente
+    function isSemillaLeader() {
+      return hasValidTeamUser() && currentUserRole() == 'semilla_leader';
+    }
+
+    function isOwnerOfSemillaData(data) {
+      return ('leaderUid' in data) && data.leaderUid == request.auth.uid;
+    }
+
+    // Verifica que la semilla pertenezca al usuario autenticado como líder
+    function isOwnerOfSemilla(semillaId) {
+      return isValidId(semillaId)
+        && exists(/databases/$(database)/documents/semillas/$(semillaId))
+        && isOwnerOfSemillaData(get(/databases/$(database)/documents/semillas/$(semillaId)).data);
+    }
+
+    // Cualquier integrante autorizado (Super Admin, Administrador, Líder de Semilla o Colaborador activo)
     function isAuthorizedTeamMember() {
-      return isSignedIn() && (
-        isSuperAdmin() ||
-        (hasActiveInvite()
-          && userDocExists()
-          && userDoc().active == true
-          && userDoc().role in ['leader', 'member', 'super_admin'])
-      );
+      return isSuperAdmin() || (hasValidTeamUser() && currentUserRole() in ['leader', 'semilla_leader', 'member', 'super_admin']);
     }
 
     // =========================================================================
@@ -105,7 +121,7 @@ service cloud.firestore {
     function isValidInvite(data) {
       return isValidEmailKey(data.email)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
-        && data.role in ['super_admin', 'leader', 'member']
+        && data.role in ['super_admin', 'leader', 'semilla_leader', 'member']
         && data.active is bool
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
@@ -119,7 +135,7 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
-        && data.role in ['super_admin', 'leader', 'member']
+        && data.role in ['super_admin', 'leader', 'semilla_leader', 'member']
         && data.active is bool
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
@@ -142,6 +158,12 @@ service cloud.firestore {
         && (!('assignedToUid' in data) || (data.assignedToUid is string && isValidId(data.assignedToUid)))
         && (!('assignedToName' in data) || (data.assignedToName is string && data.assignedToName.size() >= 1 && data.assignedToName.size() <= 100))
         && (('assignedToUid' in data) == ('assignedToName' in data))
+        && (!('semillaId' in data) || (data.semillaId is string && isValidId(data.semillaId)))
+        && (!('semillaName' in data) || (data.semillaName is string && data.semillaName.size() >= 1 && data.semillaName.size() <= 100))
+        && (('semillaId' in data) == ('semillaName' in data))
+        && (!('semillaLatitude' in data) || (data.semillaLatitude is number && data.semillaLatitude >= -90 && data.semillaLatitude <= 90))
+        && (!('semillaLongitude' in data) || (data.semillaLongitude is number && data.semillaLongitude >= -180 && data.semillaLongitude <= 180))
+        && (('semillaLatitude' in data) == ('semillaLongitude' in data))
         && data.followUpStatus in ['NEW', 'CONTACTED', 'VISITED', 'CONNECTED', 'NO_RESPONSE']
         && data.followUpNotes is list && data.followUpNotes.size() <= 30
         && (data.followUpNotes.size() == 0 || (
@@ -153,6 +175,27 @@ service cloud.firestore {
           && data.followUpNotes[0].createdAtMillis is int
         ))
         && (!('registeredAtMillis' in data) || (data.registeredAtMillis is int && data.registeredAtMillis > 0))
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSemilla(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 80
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('meetingSchedule' in data) || (data.meetingSchedule is string && data.meetingSchedule.size() <= 120))
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && (!('leaderUid' in data) || (data.leaderUid is string && isValidId(data.leaderUid)))
+        && (!('leaderName' in data) || (data.leaderName is string && data.leaderName.size() >= 1 && data.leaderName.size() <= 100))
+        && (!('leaderPhone' in data) || (data.leaderPhone is string && data.leaderPhone.size() <= 30))
+        && data.active is bool
+        && data.acceptancesCount is int && data.acceptancesCount >= 0
+        && data.reconciliationsCount is int && data.reconciliationsCount >= 0
+        && data.totalDecisionsCount is int && data.totalDecisionsCount >= 0
+        && data.totalDecisionsCount == (data.acceptancesCount + data.reconciliationsCount)
+        && (!('lastDecisionAtMillis' in data) || (data.lastDecisionAtMillis is int && data.lastDecisionAtMillis > 0))
+        && data.createdByUid is string && isValidId(data.createdByUid)
         && data.createdAt is timestamp && data.createdAt <= request.time
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -169,7 +212,7 @@ service cloud.firestore {
       );
 
       allow list: if isSuperAdmin() || (
-        isActiveLeader() && resource.data.role in ['leader', 'member']
+        isActiveLeader() && resource.data.role in ['leader', 'semilla_leader', 'member']
       );
 
       allow create: if isValidEmailKey(emailKey)
@@ -180,7 +223,7 @@ service cloud.firestore {
         && incoming().invitedByUid == request.auth.uid
         && (
           (isSuperAdmin() && emailKey == 'wilfredorb@gmail.com' && incoming().role == 'super_admin' && incoming().active == true) ||
-          (isActiveLeader() && emailKey != 'wilfredorb@gmail.com' && incoming().role in ['leader', 'member'])
+          (isActiveLeader() && emailKey != 'wilfredorb@gmail.com' && incoming().role in ['leader', 'semilla_leader', 'member'])
         );
 
       allow update: if isActiveLeader()
@@ -191,7 +234,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().invitedByUid == existing().invitedByUid
         && incoming().invitedByName == existing().invitedByName
-        && incoming().role in ['leader', 'member']
+        && incoming().role in ['leader', 'semilla_leader', 'member']
         && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']);
 
@@ -211,11 +254,11 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && (
         request.auth.uid == userId ||
         isSuperAdmin() ||
-        (isActiveLeader() && existing().role in ['leader', 'member'])
+        (isActiveLeader() && existing().role in ['leader', 'semilla_leader', 'member'])
       );
 
       allow list: if isSuperAdmin() || (
-        isActiveLeader() && resource.data.role in ['leader', 'member']
+        isActiveLeader() && resource.data.role in ['leader', 'semilla_leader', 'member']
       );
 
       allow create: if isSignedIn()
@@ -229,7 +272,7 @@ service cloud.firestore {
         && incoming().active == true
         && (
           (isSuperAdmin() && incoming().role == 'super_admin') ||
-          (hasActiveInvite() && incoming().role == inviteRole() && incoming().role in ['leader', 'member'])
+          (hasActiveInvite() && incoming().role == inviteRole() && incoming().role in ['leader', 'semilla_leader', 'member'])
         );
 
       allow update: if isSignedIn()
@@ -247,14 +290,14 @@ service cloud.firestore {
           // Líder/Admin gestiona rol, acceso y contacto de otros integrantes o propio contacto (nunca al Super Admin ni su propio rol)
           (isActiveLeader()
             && existing().email.lower() != 'wilfredorb@gmail.com'
-            && incoming().role in ['leader', 'member']
+            && incoming().role in ['leader', 'semilla_leader', 'member']
             && (isSuperAdmin() || request.auth.uid != userId || incoming().role == existing().role)
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
           // Integrante autorizado sincroniza su rol desde su invitación activa o edita su nombre/contacto
           (request.auth.uid == userId
             && hasActiveInvite()
             && incoming().role == inviteRole()
-            && incoming().role in ['leader', 'member']
+            && incoming().role in ['leader', 'semilla_leader', 'member']
             && incoming().active == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']))
         );
@@ -285,7 +328,10 @@ service cloud.firestore {
         && resource.data.assignedToUid == request.auth.uid;
 
       allow create: if isValidId(decisionId)
-        && isAuthorizedTeamMember()
+        && isValidDecision(incoming())
+        && incoming().registeredByUid == request.auth.uid
+        && incoming().followUpStatus == 'NEW'
+        && incoming().followUpNotes.size() == 0
         && incoming().keys().hasAll([
           'fullName', 'phone', 'decisionType', 'eventOrService',
           'registeredByUid', 'registeredByName', 'followUpStatus',
@@ -294,46 +340,141 @@ service cloud.firestore {
         && incoming().keys().hasOnly([
           'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
           'prayerRequest', 'registeredByUid', 'registeredByName',
-          'assignedToUid', 'assignedToName', 'followUpStatus',
+          'assignedToUid', 'assignedToName', 'semillaId', 'semillaName',
+          'semillaLatitude', 'semillaLongitude', 'followUpStatus',
           'followUpNotes', 'registeredAtMillis', 'createdAt', 'updatedAt'
         ])
-        && isValidDecision(incoming())
-        && incoming().registeredByUid == request.auth.uid
-        && incoming().followUpStatus == 'NEW'
-        && incoming().followUpNotes.size() == 0
         && (
           isActiveLeader() ||
-          (!('assignedToUid' in incoming()) || incoming().assignedToUid == request.auth.uid)
+          (
+            hasValidTeamUser()
+            && currentUserRole() in ['semilla_leader', 'member']
+            && (!('assignedToUid' in incoming()) || incoming().assignedToUid == request.auth.uid)
+            && (currentUserRole() != 'semilla_leader' || !('semillaId' in incoming()) || isOwnerOfSemilla(incoming().semillaId))
+          )
         );
 
       allow update: if isValidId(decisionId)
-        && isAuthorizedTeamMember()
-        && isValidDecision(incoming())
-        && incoming().keys().hasOnly([
-          'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
-          'prayerRequest', 'registeredByUid', 'registeredByName',
-          'assignedToUid', 'assignedToName', 'followUpStatus',
-          'followUpNotes', 'registeredAtMillis', 'createdAt', 'updatedAt'
-        ])
         && incoming().registeredByUid == existing().registeredByUid
         && incoming().registeredByName == existing().registeredByName
         && (!('registeredAtMillis' in existing()) || incoming().registeredAtMillis == existing().registeredAtMillis)
         && incoming().createdAt == existing().createdAt
+        // Histórico inmutable: si el registro permanece en la misma semilla, nunca cambia su nombre ni coordenadas guardadas
+        && (
+          !('semillaId' in existing())
+          || !('semillaId' in incoming())
+          || incoming().semillaId != existing().semillaId
+          || (
+            incoming().semillaName == existing().semillaName
+            && (!('semillaLatitude' in existing()) || incoming().semillaLatitude == existing().semillaLatitude)
+            && (!('semillaLongitude' in existing()) || incoming().semillaLongitude == existing().semillaLongitude)
+          )
+        )
         && (
           (isActiveLeader() && incoming().diff(existing()).affectedKeys().hasOnly([
             'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
-            'prayerRequest', 'assignedToUid', 'assignedToName', 'followUpStatus',
+            'prayerRequest', 'assignedToUid', 'assignedToName', 'semillaId', 'semillaName',
+            'semillaLatitude', 'semillaLongitude', 'followUpStatus',
             'followUpNotes', 'updatedAt'
           ])) ||
-          ((existing().registeredByUid == request.auth.uid || ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid))
+          (hasValidTeamUser()
             && (existing().followUpStatus != 'CONNECTED' || incoming().followUpStatus == existing().followUpStatus)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'email', 'address', 'ageRange', 'decisionType', 'eventOrService',
-              'prayerRequest', 'followUpStatus', 'followUpNotes', 'updatedAt'
-            ]))
+              'prayerRequest', 'semillaId', 'semillaName', 'semillaLatitude', 'semillaLongitude',
+              'followUpStatus', 'followUpNotes', 'updatedAt'
+            ])
+            && (
+              // Líder de Semilla: solo modifica registros que él mismo agregó y solo vinculados a su propia semilla
+              (currentUserRole() == 'semilla_leader'
+                && existing().registeredByUid == request.auth.uid
+                && (!('semillaId' in incoming()) || isOwnerOfSemilla(incoming().semillaId))) ||
+              // Colaborador estándar: mantiene permisos sobre los suyos o asignados
+              (currentUserRole() == 'member'
+                && (existing().registeredByUid == request.auth.uid || ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid)))
+            ))
+        )
+        && isValidDecision(incoming());
+
+      allow delete: if isValidId(decisionId) && (
+        isActiveLeader() ||
+        (isSemillaLeader() && existing().registeredByUid == request.auth.uid)
+      );
+    }
+
+    // =========================================================================
+    // 6. COLECCIÓN DE SEMILLAS (GRUPOS EN HOGARES): /semillas/{semillaId}
+    // =========================================================================
+    // Visible para todo el equipo autorizado para ubicar en mapa y consultar estadísticas de crecimiento.
+    match /semillas/{semillaId} {
+      allow get, list: if isAuthorizedTeamMember();
+
+      allow create: if isValidId(semillaId)
+        && isActiveLeader()
+        && incoming().keys().hasAll([
+          'name', 'zone', 'latitude', 'longitude', 'active',
+          'acceptancesCount', 'reconciliationsCount', 'totalDecisionsCount',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'name', 'zone', 'address', 'meetingSchedule', 'latitude', 'longitude',
+          'leaderUid', 'leaderName', 'leaderPhone', 'active',
+          'acceptancesCount', 'reconciliationsCount', 'totalDecisionsCount',
+          'lastDecisionAtMillis', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidSemilla(incoming())
+        && incoming().createdByUid == request.auth.uid;
+
+      allow update: if isValidId(semillaId)
+        && isValidSemilla(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Administradores editan cualquier semilla (coordenadas, líder, horario o recálculo de contadores)
+          isActiveLeader() ||
+          (hasValidTeamUser()
+            && (incoming().acceptancesCount - existing().acceptancesCount) >= -1
+            && (incoming().acceptancesCount - existing().acceptancesCount) <= 1
+            && (incoming().reconciliationsCount - existing().reconciliationsCount) >= -1
+            && (incoming().reconciliationsCount - existing().reconciliationsCount) <= 1
+            && (
+              // Líder asignado a esta semilla solo puede actualizar su propia semilla (nunca otras semillas)
+              (currentUserRole() in ['semilla_leader', 'member']
+                && isOwnerOfSemillaData(existing())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'address', 'meetingSchedule', 'latitude', 'longitude', 'leaderPhone',
+                  'acceptancesCount', 'reconciliationsCount', 'totalDecisionsCount',
+                  'lastDecisionAtMillis', 'updatedAt'
+                ])) ||
+              // Colaborador estándar (no Líder de Semilla) puede actualizar contadores ±1 al vincular una decisión
+              (currentUserRole() == 'member'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'acceptancesCount', 'reconciliationsCount', 'totalDecisionsCount',
+                  'lastDecisionAtMillis', 'updatedAt'
+                ]))
+            ))
         );
 
-      allow delete: if isValidId(decisionId) && isActiveLeader();
+      allow delete: if isValidId(semillaId) && isActiveLeader();
+    }
+
+    // =========================================================================
+    // 7. CONFIGURACIÓN GLOBAL DE LA APP: /app_settings/{settingId}
+    // =========================================================================
+    // Solo el Super Administrador puede elegir el logo de las Semillas en el mapa.
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'map_style' && isAuthorizedTeamMember();
+      allow list: if false;
+
+      allow create, update: if settingId == 'map_style'
+        && isSuperAdmin()
+        && incoming().keys().hasAll(['semillaLogo', 'updatedByUid', 'updatedAt'])
+        && incoming().keys().hasOnly(['semillaLogo', 'updatedByUid', 'updatedAt'])
+        && incoming().semillaLogo in ['semilla', 'church']
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if false;
     }
   }
 }

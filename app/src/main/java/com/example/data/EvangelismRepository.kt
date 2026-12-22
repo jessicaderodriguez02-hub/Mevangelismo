@@ -136,10 +136,10 @@ class EvangelismRepository(
                 }
 
                 val inviteRoleRaw = inviteSnap.getString("role")
-                expectedRole = if (UserRole.fromRaw(inviteRoleRaw) == UserRole.LEADER) {
-                    UserRole.LEADER
-                } else {
-                    UserRole.MEMBER
+                expectedRole = when (UserRole.fromRaw(inviteRoleRaw)) {
+                    UserRole.LEADER -> UserRole.LEADER
+                    UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
+                    else -> UserRole.MEMBER
                 }
                 val invitedName = inviteSnap.getString("name")?.trim()
                 if (!invitedName.isNullOrBlank() && user.displayName.isNullOrBlank()) {
@@ -316,7 +316,7 @@ class EvangelismRepository(
             db.collection(AUTHORIZED_EMAILS_COLLECTION)
         } else {
             db.collection(AUTHORIZED_EMAILS_COLLECTION)
-                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.MEMBER.value))
+                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.SEMILLA_LEADER.value, UserRole.MEMBER.value))
         }
         emitAll(
             query
@@ -358,7 +358,7 @@ class EvangelismRepository(
             db.collection(USERS_COLLECTION)
         } else {
             db.collection(USERS_COLLECTION)
-                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.MEMBER.value))
+                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.SEMILLA_LEADER.value, UserRole.MEMBER.value))
         }
         emitAll(
             query
@@ -514,7 +514,11 @@ class EvangelismRepository(
                 "La foto seleccionada supera el tamaño máximo permitido."
             }
 
-            val safeRole = if (role == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
+            val safeRole = when (role) {
+                UserRole.LEADER -> UserRole.LEADER
+                UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
+                else -> UserRole.MEMBER
+            }
             val cleanAuthor = invitedByName.trim().ifBlank { "Administrador" }.take(100)
 
             val actorEmail = auth.currentUser?.email?.trim()?.lowercase()
@@ -671,7 +675,11 @@ class EvangelismRepository(
                 "No es posible modificar este acceso."
             }
             val actorEmail = auth.currentUser?.email?.trim()?.lowercase()
-            val safeRole = if (newRole == UserRole.LEADER) UserRole.LEADER else UserRole.MEMBER
+            val safeRole = when (newRole) {
+                UserRole.LEADER -> UserRole.LEADER
+                UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
+                else -> UserRole.MEMBER
+            }
             val isSelf = !actorEmail.isNullOrBlank() && emailLower == actorEmail && actorEmail != SUPER_ADMIN_EMAIL
             require(!isSelf || safeRole == invite.parsedRole) {
                 "Por seguridad no puedes cambiar tu propio rol."
@@ -780,6 +788,11 @@ class EvangelismRepository(
             docPath = docRef.path
 
             val recordedMillis = draft.registeredAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val cleanSemillaId = draft.semillaId?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanSemillaName = draft.semillaName?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
+            val linkSemilla = cleanSemillaId != null && cleanSemillaName != null
+            val hasValidCoords = linkSemilla &&
+                com.example.model.SemillaGeo.isValidCoordinates(draft.semillaLatitude, draft.semillaLongitude)
 
             val payload = mutableMapOf<String, Any?>(
                 "fullName" to cleanName,
@@ -794,6 +807,10 @@ class EvangelismRepository(
                 "registeredByName" to cleanAuthor,
                 "assignedToUid" to if (draft.selfAssign) uid else null,
                 "assignedToName" to if (draft.selfAssign) cleanAuthor else null,
+                "semillaId" to if (linkSemilla) cleanSemillaId else null,
+                "semillaName" to if (linkSemilla) cleanSemillaName else null,
+                "semillaLatitude" to if (hasValidCoords) draft.semillaLatitude else null,
+                "semillaLongitude" to if (hasValidCoords) draft.semillaLongitude else null,
                 "followUpStatus" to FollowUpStatus.NEW.value,
                 "followUpNotes" to emptyList<Map<String, Any>>(),
                 "registeredAtMillis" to recordedMillis,
@@ -801,7 +818,27 @@ class EvangelismRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            docRef.set(payload).awaitWithTimeout(2500L, OperationType.CREATE, docPath)
+            if (linkSemilla) {
+                val batch = db.batch()
+                batch.set(docRef, payload)
+                val counterField = if (draft.decisionType == com.example.model.DecisionType.ACCEPTANCE) {
+                    "acceptancesCount"
+                } else {
+                    "reconciliationsCount"
+                }
+                batch.update(
+                    db.collection(SEMILLAS_COLLECTION).document(cleanSemillaId),
+                    mapOf(
+                        counterField to FieldValue.increment(1L),
+                        "totalDecisionsCount" to FieldValue.increment(1L),
+                        "lastDecisionAtMillis" to recordedMillis,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().awaitWithTimeout(3000L, OperationType.CREATE, docPath)
+            } else {
+                docRef.set(payload).awaitWithTimeout(2500L, OperationType.CREATE, docPath)
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -921,7 +958,13 @@ class EvangelismRepository(
         ageRange: String?,
         decisionType: com.example.model.DecisionType,
         eventOrService: String,
-        prayerRequest: String?
+        prayerRequest: String?,
+        semillaId: String? = null,
+        semillaName: String? = null,
+        semillaLatitude: Double? = null,
+        semillaLongitude: Double? = null,
+        previousDecisionType: com.example.model.DecisionType? = null,
+        previousSemillaId: String? = null
     ): Result<Unit> {
         val docPath = "$DECISIONS_COLLECTION/$decisionId"
         return try {
@@ -944,8 +987,13 @@ class EvangelismRepository(
             val cleanAddress = address?.trim()?.takeIf { it.isNotEmpty() }?.take(240)
             val cleanAge = ageRange?.trim()?.takeIf { it.isNotEmpty() }?.take(50)
             val cleanPrayer = prayerRequest?.trim()?.takeIf { it.isNotEmpty() }?.take(500)
+            val cleanSemillaId = semillaId?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanSemillaName = semillaName?.trim()?.takeIf { it.isNotEmpty() }?.take(100)
+            val linkSemilla = cleanSemillaId != null && cleanSemillaName != null
+            val hasValidCoords = linkSemilla &&
+                com.example.model.SemillaGeo.isValidCoordinates(semillaLatitude, semillaLongitude)
 
-            val updates = mapOf(
+            val updates = mutableMapOf<String, Any>(
                 "fullName" to cleanName,
                 "phone" to cleanPhone,
                 "email" to (cleanEmail ?: FieldValue.delete()),
@@ -956,10 +1004,80 @@ class EvangelismRepository(
                 "prayerRequest" to (cleanPrayer ?: FieldValue.delete()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            // Solo actualiza vínculo/snapshot histórico cuando cambia de semilla (o se elimina el vínculo).
+            // Si permanece en la misma semilla, conserva siempre el nombre y coordenadas originales.
+            val semillaLinkChanged = previousSemillaId != (if (linkSemilla) cleanSemillaId else null)
+            if (semillaLinkChanged) {
+                updates["semillaId"] = if (linkSemilla) cleanSemillaId else FieldValue.delete()
+                updates["semillaName"] = if (linkSemilla) cleanSemillaName else FieldValue.delete()
+                updates["semillaLatitude"] = if (hasValidCoords) semillaLatitude!! else FieldValue.delete()
+                updates["semillaLongitude"] = if (hasValidCoords) semillaLongitude!! else FieldValue.delete()
+            }
 
-            db.collection(DECISIONS_COLLECTION).document(decisionId)
-                .update(updates)
-                .awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            val docRef = db.collection(DECISIONS_COLLECTION).document(decisionId)
+            val newSemillaId = if (linkSemilla) cleanSemillaId else null
+            val countersChanged = previousDecisionType != null &&
+                (previousSemillaId != newSemillaId || (newSemillaId != null && previousDecisionType != decisionType))
+
+            if (countersChanged && previousDecisionType != null) {
+                val batch = db.batch()
+                batch.update(docRef, updates)
+                if (previousSemillaId == newSemillaId && newSemillaId != null) {
+                    val oldField = if (previousDecisionType == com.example.model.DecisionType.ACCEPTANCE) {
+                        "acceptancesCount"
+                    } else {
+                        "reconciliationsCount"
+                    }
+                    val newField = if (decisionType == com.example.model.DecisionType.ACCEPTANCE) {
+                        "acceptancesCount"
+                    } else {
+                        "reconciliationsCount"
+                    }
+                    batch.update(
+                        db.collection(SEMILLAS_COLLECTION).document(newSemillaId),
+                        mapOf(
+                            oldField to FieldValue.increment(-1L),
+                            newField to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    if (!previousSemillaId.isNullOrBlank()) {
+                        val oldField = if (previousDecisionType == com.example.model.DecisionType.ACCEPTANCE) {
+                            "acceptancesCount"
+                        } else {
+                            "reconciliationsCount"
+                        }
+                        batch.update(
+                            db.collection(SEMILLAS_COLLECTION).document(previousSemillaId),
+                            mapOf(
+                                oldField to FieldValue.increment(-1L),
+                                "totalDecisionsCount" to FieldValue.increment(-1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    if (!newSemillaId.isNullOrBlank()) {
+                        val newField = if (decisionType == com.example.model.DecisionType.ACCEPTANCE) {
+                            "acceptancesCount"
+                        } else {
+                            "reconciliationsCount"
+                        }
+                        batch.update(
+                            db.collection(SEMILLAS_COLLECTION).document(newSemillaId),
+                            mapOf(
+                                newField to FieldValue.increment(1L),
+                                "totalDecisionsCount" to FieldValue.increment(1L),
+                                "lastDecisionAtMillis" to System.currentTimeMillis(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+                batch.commit().awaitWithTimeout(3000L, OperationType.UPDATE, docPath)
+            } else {
+                docRef.update(updates).awaitWithTimeout(2500L, OperationType.UPDATE, docPath)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -998,14 +1116,36 @@ class EvangelismRepository(
         }
     }
 
-    suspend fun deleteDecision(decisionId: String): Result<Unit> {
+    suspend fun deleteDecision(
+        decisionId: String,
+        linkedSemillaId: String? = null,
+        decisionType: com.example.model.DecisionType? = null
+    ): Result<Unit> {
         val docPath = "$DECISIONS_COLLECTION/$decisionId"
         return try {
             requireUserId()
             require(decisionId.isNotBlank()) { "ID de decisión inválido." }
-            db.collection(DECISIONS_COLLECTION).document(decisionId)
-                .delete()
-                .awaitWithTimeout(2500L, OperationType.DELETE, docPath)
+            val docRef = db.collection(DECISIONS_COLLECTION).document(decisionId)
+            if (!linkedSemillaId.isNullOrBlank() && decisionType != null) {
+                val field = if (decisionType == com.example.model.DecisionType.ACCEPTANCE) {
+                    "acceptancesCount"
+                } else {
+                    "reconciliationsCount"
+                }
+                val batch = db.batch()
+                batch.delete(docRef)
+                batch.update(
+                    db.collection(SEMILLAS_COLLECTION).document(linkedSemillaId),
+                    mapOf(
+                        field to FieldValue.increment(-1L),
+                        "totalDecisionsCount" to FieldValue.increment(-1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().awaitWithTimeout(3000L, OperationType.DELETE, docPath)
+            } else {
+                docRef.delete().awaitWithTimeout(2500L, OperationType.DELETE, docPath)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1057,8 +1197,11 @@ class EvangelismRepository(
         const val USERS_COLLECTION = "users"
         const val DECISIONS_COLLECTION = "decisions"
         const val AUTHORIZED_EMAILS_COLLECTION = "authorized_emails"
+        const val SEMILLAS_COLLECTION = "semillas"
         const val SUPER_ADMIN_EMAIL = "wilfredorb@gmail.com"
         const val MAX_PHOTO_BASE64_LENGTH = 100_000
         private val GMAIL_REGEX = Regex("^[a-z0-9._%+\\-]+@gmail\\.com$")
     }
+
+    internal fun createSemillaRepository(): SemillaRepository = SemillaRepository(db, auth)
 }

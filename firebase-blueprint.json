@@ -15,8 +15,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["super_admin", "leader", "member"],
-          "description": "Rol asignado: super_admin, leader (Administrador) o member (Colaborador)."
+          "enum": ["super_admin", "leader", "semilla_leader", "member"],
+          "description": "Rol asignado: super_admin, leader (Administrador), semilla_leader (Líder de Semilla) o member (Colaborador)."
         },
         "active": {
           "type": "boolean",
@@ -70,8 +70,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["super_admin", "leader", "member"],
-          "description": "Rol dentro del ministerio: super_admin, leader (Administrador) o member (Colaborador)."
+          "enum": ["super_admin", "leader", "semilla_leader", "member"],
+          "description": "Rol dentro del ministerio: super_admin, leader (Administrador), semilla_leader (Líder de Semilla) o member (Colaborador)."
         },
         "active": {
           "type": "boolean",
@@ -156,6 +156,22 @@
           "type": "string",
           "description": "Nombre del encargado de seguimiento (opcional)."
         },
+        "semillaId": {
+          "type": "string",
+          "description": "ID de la Semilla (grupo en hogar) asociada opcionalmente."
+        },
+        "semillaName": {
+          "type": "string",
+          "description": "Nombre histórico de la Semilla al momento del registro (se conserva aunque la Semilla cambie de nombre)."
+        },
+        "semillaLatitude": {
+          "type": "number",
+          "description": "Latitud histórica de la Semilla al momento del registro (se conserva aunque la Semilla cambie de ubicación)."
+        },
+        "semillaLongitude": {
+          "type": "number",
+          "description": "Longitud histórica de la Semilla al momento del registro (se conserva aunque la Semilla cambie de ubicación)."
+        },
         "followUpStatus": {
           "type": "string",
           "enum": ["NEW", "CONTACTED", "VISITED", "CONNECTED", "NO_RESPONSE"],
@@ -192,6 +208,118 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Semilla": {
+      "title": "Semilla",
+      "description": "Grupo en hogar (Semilla) con ubicación por coordenadas, líder asignado y contadores de crecimiento.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Nombre identificador de la Semilla."
+        },
+        "zone": {
+          "type": "string",
+          "description": "Municipio o zona (ej. Atiquizaya, Turín, San Lorenzo, Llano Doña María, Ahuachapán)."
+        },
+        "address": {
+          "type": "string",
+          "description": "Dirección física o referencia opcional del hogar anfitrión."
+        },
+        "meetingSchedule": {
+          "type": "string",
+          "description": "Día y horario habitual de reunión."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Latitud geográfica (-90 a 90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Longitud geográfica (-180 a 180)."
+        },
+        "leaderUid": {
+          "type": "string",
+          "description": "UID del líder de semilla asignado (opcional)."
+        },
+        "leaderName": {
+          "type": "string",
+          "description": "Nombre del líder de semilla asignado (opcional)."
+        },
+        "leaderPhone": {
+          "type": "string",
+          "description": "Teléfono o WhatsApp opcional del líder de semilla."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si la Semilla está activa."
+        },
+        "acceptancesCount": {
+          "type": "integer",
+          "description": "Cantidad acumulada de conversiones/aceptaciones."
+        },
+        "reconciliationsCount": {
+          "type": "integer",
+          "description": "Cantidad acumulada de reconciliaciones."
+        },
+        "totalDecisionsCount": {
+          "type": "integer",
+          "description": "Total acumulado de nuevos miembros convertidos y reconciliados."
+        },
+        "lastDecisionAtMillis": {
+          "type": "integer",
+          "description": "Marca de tiempo (epoch ms) de la última decisión registrada en esta Semilla."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID del administrador que creó la Semilla."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida por FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización establecida por FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "name",
+        "zone",
+        "latitude",
+        "longitude",
+        "active",
+        "acceptancesCount",
+        "reconciliationsCount",
+        "totalDecisionsCount",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppMapSettings": {
+      "title": "AppMapSettings",
+      "description": "Configuración global del mapa de Semillas (solo modificable por el Super Administrador).",
+      "type": "object",
+      "properties": {
+        "semillaLogo": {
+          "type": "string",
+          "enum": ["semilla", "church"],
+          "description": "Logo activo para los marcadores de Semilla en el mapa."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID del Super Administrador que realizó el cambio."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de actualización establecida por FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["semillaLogo", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -206,6 +334,14 @@
     "/decisions/{decisionId}": {
       "schema": { "$ref": "#/entities/Decision" },
       "description": "Registros de decisiones de fe y seguimiento pastoral."
+    },
+    "/semillas/{semillaId}": {
+      "schema": { "$ref": "#/entities/Semilla" },
+      "description": "Ubicación geográfica, líderes y estadísticas de crecimiento de cada Semilla."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppMapSettings" },
+      "description": "Configuración global de la aplicación (estilo de logo del mapa de Semillas)."
     }
   }
 }

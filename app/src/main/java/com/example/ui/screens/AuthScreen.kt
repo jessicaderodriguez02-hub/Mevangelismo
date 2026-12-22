@@ -85,7 +85,9 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        lazy { CredentialManager.create(context) }
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(true) }
@@ -121,7 +123,7 @@ fun AuthScreen(
         kotlinx.coroutines.delay(350L)
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = credentialManager.value,
             scope = scope,
             onAuthSuccess = {
                 isCheckingAutoSignIn = false
@@ -252,7 +254,7 @@ fun AuthScreen(
                                     isLoading = true
                                     onGoogleSignInClicked(
                                         context = context,
-                                        credentialManager = credentialManager,
+                                        credentialManager = credentialManager.value,
                                         scope = scope,
                                         onAuthSuccess = {
                                             isLoading = false

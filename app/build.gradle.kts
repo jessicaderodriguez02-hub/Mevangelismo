@@ -26,6 +26,8 @@ android {
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
 
+    manifestPlaceholders.putIfAbsent("MAPS_API_KEY", "YOUR_GOOGLE_MAPS_API_KEY")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -121,6 +123,8 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.maps.compose)
+  implementation(libs.play.services.maps)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

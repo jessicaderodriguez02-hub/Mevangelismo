@@ -342,12 +342,12 @@ test("Administrador gestiona decisiones, revoca acceso de colaborador y protege 
     })
   );
 
-  // Admin SÍ puede listar únicamente roles leader y member
+  // Admin SÍ puede listar únicamente roles leader, semilla_leader y member
   await assertSucceeds(
-    adminDb.collection("users").where("role", "in", ["leader", "member"]).get()
+    adminDb.collection("users").where("role", "in", ["leader", "semilla_leader", "member"]).get()
   );
   await assertSucceeds(
-    adminDb.collection("authorized_emails").where("role", "in", ["leader", "member"]).get()
+    adminDb.collection("authorized_emails").where("role", "in", ["leader", "semilla_leader", "member"]).get()
   );
 
   // Administrador NO puede cambiar su propio rol, pero SÍ puede cambiar el rol de sus colaboradores
@@ -480,3 +480,489 @@ test("Administradores pueden guardar foto, teléfono y WhatsApp en equipo y rech
     })
   );
 });
+
+test("Semillas: admin gestiona mapa/coordenadas, líder y colaboradores ven ranking y suman conversiones/reconciliaciones", async () => {
+  await seedTeam();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const memberDb = testEnv
+    .authenticatedContext(MEMBER_A_UID, {
+      email: MEMBER_A_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(OUTSIDER_UID, {
+      email: OUTSIDER_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Admin crea una semilla en Atiquizaya asignando a Ana como líder de semilla
+  await assertSucceeds(
+    adminDb.collection("semillas").doc("sem_atiq_01").set({
+      name: "Semilla Betel",
+      zone: "Atiquizaya",
+      address: "Barrio El Calvario #12",
+      meetingSchedule: "Miércoles 6:30 PM",
+      latitude: 13.9769,
+      longitude: -89.7525,
+      leaderUid: MEMBER_A_UID,
+      leaderName: "Ana Colaboradora",
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Coordenadas inválidas rechazadas
+  await assertFails(
+    adminDb.collection("semillas").doc("sem_bad").set({
+      name: "Semilla Inválida",
+      zone: "Turín",
+      latitude: 120.0,
+      longitude: -89.7825,
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Intruso no puede leer semillas ni estadisticas
+  await assertFails(outsiderDb.collection("semillas").get());
+
+  // Colaborador autorizado SÍ puede listar todas las semillas para ver crecimiento
+  await assertSucceeds(memberDb.collection("semillas").get());
+
+  // Líder de semilla (Ana) puede actualizar ubicación/horario de su semilla, pero NO borrarla ni crear otra
+  await assertSucceeds(
+    memberDb.collection("semillas").doc("sem_atiq_01").update({
+      latitude: 13.9772,
+      longitude: -89.7528,
+      meetingSchedule: "Jueves 6:30 PM",
+      updatedAt: now,
+    })
+  );
+  await assertFails(memberDb.collection("semillas").doc("sem_atiq_01").delete());
+  await assertFails(
+    memberDb.collection("semillas").doc("sem_no").set({
+      name: "No permitida",
+      zone: "Turín",
+      latitude: 13.9619,
+      longitude: -89.7825,
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: MEMBER_A_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Líder de semilla registra un nuevo convertido vinculado a su semilla e incrementa contadores +1
+  await assertSucceeds(
+    memberDb.collection("decisions").doc("dec_sem_01").set({
+      fullName: "Juan Pérez",
+      phone: "77112233",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: MEMBER_A_UID,
+      registeredByName: "Ana Colaboradora",
+      assignedToUid: MEMBER_A_UID,
+      assignedToName: "Ana Colaboradora",
+      semillaId: "sem_atiq_01",
+      semillaName: "Semilla Betel",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("semillas").doc("sem_atiq_01").update({
+      acceptancesCount: 1,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 1,
+      lastDecisionAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+
+  // Salto ilegal de contador (+5) es rechazado para no-admin
+  await assertFails(
+    memberDb.collection("semillas").doc("sem_atiq_01").update({
+      acceptancesCount: 6,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 6,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Líder de Semilla gestiona solo sus propios registros y su semilla; no modifica otras semillas", async () => {
+  await seedTeam();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const leaderUid = "semilla_leader_004";
+  const leaderEmail = "lider.semilla@gmail.com";
+  const leaderDb = testEnv
+    .authenticatedContext(leaderUid, {
+      email: leaderEmail,
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Admin invita al Líder de Semilla y éste crea su perfil
+  await assertSucceeds(
+    adminDb.collection("authorized_emails").doc(leaderEmail).set({
+      email: leaderEmail,
+      name: "Pedro Semilla",
+      role: "semilla_leader",
+      active: true,
+      invitedByUid: ADMIN_UID,
+      invitedByName: "Carlos Admin",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    leaderDb.collection("users").doc(leaderUid).set({
+      name: "Pedro Semilla",
+      email: leaderEmail,
+      role: "semilla_leader",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin crea dos semillas: una de Pedro y otra de Ana
+  await assertSucceeds(
+    adminDb.collection("semillas").doc("sem_own").set({
+      name: "Semilla Eben-Ezer",
+      zone: "Atiquizaya",
+      latitude: 13.9765,
+      longitude: -89.7521,
+      leaderUid: leaderUid,
+      leaderName: "Pedro Semilla",
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("semillas").doc("sem_other").set({
+      name: "Semilla Shalom",
+      zone: "Turín",
+      latitude: 13.9619,
+      longitude: -89.7825,
+      leaderUid: MEMBER_A_UID,
+      leaderName: "Ana Colaboradora",
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Líder NO puede vincular registros nuevos ni modificar contadores/datos de otra semilla
+  await assertFails(
+    leaderDb.collection("decisions").doc("dec_wrong_sem").set({
+      fullName: "No Permitido",
+      phone: "77001122",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Semilla",
+      semillaId: "sem_other",
+      semillaName: "Semilla Shalom",
+      semillaLatitude: 13.9619,
+      semillaLongitude: -89.7825,
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("semillas").doc("sem_other").update({
+      acceptancesCount: 1,
+      totalDecisionsCount: 1,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("semillas").doc("sem_other").update({
+      meetingSchedule: "Viernes 7:00 PM",
+      updatedAt: now,
+    })
+  );
+
+  // Líder NO puede renombrar ni reasignar su propia semilla (solo Admin / Super Admin)
+  await assertFails(
+    leaderDb.collection("semillas").doc("sem_own").update({
+      name: "Otro Nombre",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("semillas").doc("sem_own").update({
+      zone: "Ahuachapán",
+      updatedAt: now,
+    })
+  );
+
+  // Admin crea una decisión en la semilla de Pedro (registrada por Admin, no por Pedro)
+  await assertSucceeds(
+    adminDb.collection("decisions").doc("dec_by_admin").set({
+      fullName: "Rosa Admin",
+      phone: "77119988",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Culto Domingo",
+      registeredByUid: ADMIN_UID,
+      registeredByName: "Carlos Admin",
+      assignedToUid: leaderUid,
+      assignedToName: "Pedro Semilla",
+      semillaId: "sem_own",
+      semillaName: "Semilla Eben-Ezer",
+      semillaLatitude: 13.9765,
+      semillaLongitude: -89.7521,
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Pedro NO puede editar ni eliminar registros creados por otra persona (incluso asignados a él)
+  await assertFails(
+    leaderDb.collection("decisions").doc("dec_by_admin").update({
+      phone: "77999999",
+      updatedAt: now,
+    })
+  );
+  await assertFails(leaderDb.collection("decisions").doc("dec_by_admin").delete());
+
+  // Pedro SÍ puede crear, editar y eliminar un registro que él mismo agregó en su propia semilla
+  await assertSucceeds(
+    leaderDb.collection("decisions").doc("dec_by_leader").set({
+      fullName: "Luis Propio",
+      phone: "77223344",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Semilla",
+      semillaId: "sem_own",
+      semillaName: "Semilla Eben-Ezer",
+      semillaLatitude: 13.9765,
+      semillaLongitude: -89.7521,
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    leaderDb.collection("semillas").doc("sem_own").update({
+      acceptancesCount: 1,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 1,
+      lastDecisionAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    leaderDb.collection("decisions").doc("dec_by_leader").update({
+      phone: "77223355",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(leaderDb.collection("decisions").doc("dec_by_leader").delete());
+});
+
+test("Histórico inmutable: al renombrar o mover una semilla los registros conservan nombre y coordenadas originales", async () => {
+  await seedTeam();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    adminDb.collection("semillas").doc("sem_hist").set({
+      name: "Semilla Antigua",
+      zone: "Atiquizaya",
+      latitude: 13.9765,
+      longitude: -89.7521,
+      active: true,
+      acceptancesCount: 1,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 1,
+      createdByUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("decisions").doc("dec_hist_01").set({
+      fullName: "Elena Historia",
+      phone: "77445566",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: ADMIN_UID,
+      registeredByName: "Carlos Admin",
+      semillaId: "sem_hist",
+      semillaName: "Semilla Antigua",
+      semillaLatitude: 13.9765,
+      semillaLongitude: -89.7521,
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin renombra la semilla y mueve sus coordenadas
+  await assertSucceeds(
+    adminDb.collection("semillas").doc("sem_hist").update({
+      name: "Semilla Renovada",
+      latitude: 13.9822,
+      longitude: -89.7411,
+      updatedAt: now,
+    })
+  );
+
+  // Editar la ficha conservando el nombre/coordenadas originales SÍ se permite
+  await assertSucceeds(
+    adminDb.collection("decisions").doc("dec_hist_01").update({
+      phone: "77445577",
+      semillaName: "Semilla Antigua",
+      semillaLatitude: 13.9765,
+      semillaLongitude: -89.7521,
+      updatedAt: now,
+    })
+  );
+
+  // Sobrescribir el nombre histórico sin cambiar de semilla se RECHAZA
+  await assertFails(
+    adminDb.collection("decisions").doc("dec_hist_01").update({
+      semillaName: "Semilla Renovada",
+      updatedAt: now,
+    })
+  );
+
+  // Sobrescribir las coordenadas históricas sin cambiar de semilla se RECHAZA
+  await assertFails(
+    adminDb.collection("decisions").doc("dec_hist_01").update({
+      semillaLatitude: 13.9822,
+      semillaLongitude: -89.7411,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Configuración global de logo: solo el Super Administrador puede elegir entre Logo de Semilla o Iglesia", async () => {
+  await seedTeam();
+  const superDb = testEnv
+    .authenticatedContext(SUPER_ADMIN_UID, {
+      email: SUPER_ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: ADMIN_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const memberDb = testEnv
+    .authenticatedContext(MEMBER_A_UID, {
+      email: MEMBER_A_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(OUTSIDER_UID, {
+      email: OUTSIDER_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Super Admin puede escoger el logo de la iglesia
+  await assertSucceeds(
+    superDb.collection("app_settings").doc("map_style").set({
+      semillaLogo: "church",
+      updatedByUid: SUPER_ADMIN_UID,
+      updatedAt: now,
+    })
+  );
+
+  // Valor no permitido es rechazado
+  await assertFails(
+    superDb.collection("app_settings").doc("map_style").set({
+      semillaLogo: "otro_logo",
+      updatedByUid: SUPER_ADMIN_UID,
+      updatedAt: now,
+    })
+  );
+
+  // Equipo autorizado SÍ puede leer la configuración; intrusos NO
+  await assertSucceeds(adminDb.collection("app_settings").doc("map_style").get());
+  await assertSucceeds(memberDb.collection("app_settings").doc("map_style").get());
+  await assertFails(outsiderDb.collection("app_settings").doc("map_style").get());
+
+  // Administrador normal y colaborador NO pueden modificar el logo global
+  await assertFails(
+    adminDb.collection("app_settings").doc("map_style").set({
+      semillaLogo: "semilla",
+      updatedByUid: ADMIN_UID,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("app_settings").doc("map_style").update({
+      semillaLogo: "semilla",
+      updatedByUid: MEMBER_A_UID,
+      updatedAt: now,
+    })
+  );
+  await assertFails(superDb.collection("app_settings").doc("map_style").delete());
+});
+
+
+

@@ -289,4 +289,81 @@ class ExampleUnitTest {
     assertEquals("CM", com.example.util.ProfilePhotoHelper.initialsForName("Carlos Méndez"))
     assertEquals("AN", com.example.util.ProfilePhotoHelper.initialsForName("Ana"))
   }
+
+  @Test
+  fun `semilla presets validation and growth ranking order accurately`() {
+    val zones = com.example.model.SemillaGeo.ZONE_PRESETS.map { it.name }
+    assertEquals(
+      listOf("Atiquizaya", "Turín", "San Lorenzo", "Llano Doña María", "Ahuachapán"),
+      zones
+    )
+    assertTrue(com.example.model.SemillaGeo.isValidCoordinates(13.9769, -89.7525))
+    assertTrue(!com.example.model.SemillaGeo.isValidCoordinates(95.0, -89.7525))
+    assertTrue(!com.example.model.SemillaGeo.isValidCoordinates(Double.NaN, -89.7525))
+    assertEquals(13.9769, com.example.model.SemillaGeo.parseCoordinate("13,9769"))
+    assertEquals("Atiquizaya", com.example.model.SemillaGeo.nearestZoneName(13.977, -89.753))
+    assertEquals("Turín", com.example.model.SemillaGeo.nearestZoneName(13.962, -89.782))
+
+    val s1 = com.example.model.Semilla(
+      id = "s1",
+      name = "Semilla Alfa",
+      zone = "Atiquizaya",
+      acceptancesCount = 2,
+      reconciliationsCount = 1,
+      totalDecisionsCount = 3
+    )
+    val s2 = com.example.model.Semilla(
+      id = "s2",
+      name = "Semilla Betel",
+      zone = "Ahuachapán",
+      acceptancesCount = 5,
+      reconciliationsCount = 2,
+      totalDecisionsCount = 7
+    )
+    val s3 = com.example.model.Semilla(
+      id = "s3",
+      name = "Semilla Cima",
+      zone = "San Lorenzo",
+      acceptancesCount = 0,
+      reconciliationsCount = 0,
+      totalDecisionsCount = 0
+    )
+
+    val ranked = com.example.model.SemillaAnalytics.buildRanking(
+      semillas = listOf(s1, s2, s3),
+      visibleDecisions = listOf(
+        Decision(
+          id = "d1",
+          fullName = "Pedro",
+          phone = "70001111",
+          semillaId = "s2",
+          semillaName = "Semilla Betel",
+          decisionType = DecisionType.ACCEPTANCE.value,
+          registeredAtMillis = 1_000_000L
+        )
+      ),
+      nowMillis = 1_001_000L
+    )
+
+    assertEquals(listOf("s2", "s1", "s3"), ranked.map { it.semilla.id })
+    assertEquals(listOf(1, 2, 3), ranked.map { it.rank })
+    assertEquals(7, ranked[0].total)
+    assertEquals(70, ranked[0].sharePercentage)
+    assertEquals(1, ranked[0].last7Days)
+  }
+
+  @Test
+  fun `map projection round-trips Ahuachapan zone coordinates accurately`() {
+    val zoom = 12.0
+    com.example.model.SemillaGeo.ZONE_PRESETS.forEach { preset ->
+      val wx = com.example.ui.components.MapProjection.lngToWorldX(preset.longitude, zoom)
+      val wy = com.example.ui.components.MapProjection.latToWorldY(preset.latitude, zoom)
+      val backLng = com.example.ui.components.MapProjection.worldXToLng(wx, zoom)
+      val backLat = com.example.ui.components.MapProjection.worldYToLat(wy, zoom)
+      assertEquals(preset.latitude, backLat, 0.0001)
+      assertEquals(preset.longitude, backLng, 0.0001)
+    }
+  }
 }
+
+

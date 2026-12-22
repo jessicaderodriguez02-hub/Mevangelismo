@@ -18,9 +18,15 @@ import com.example.model.FollowUpStatus
 import com.example.model.LiveDocState
 import com.example.model.MemberDecisionTab
 import com.example.model.MinistryMetrics
+import com.example.model.Semilla
+import com.example.model.SemillaAnalytics
+import com.example.model.SemillaDraft
+import com.example.model.SemillaLogoStyle
+import com.example.model.SemillaRankingItem
 import com.example.model.SyncedCollection
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.UserRole
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -310,6 +316,44 @@ class MinistryViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = DecisionFiltering.buildReport(emptyList(), DecisionFilters(), emptyList())
+        )
+
+    val semillasState: StateFlow<UiState<SyncedCollection<Semilla>>> =
+        activeProfileFlow.flatMapLatest { profile ->
+            if (profile != null && profile.active) {
+                flow { emitAll(getRepository().createSemillaRepository().observeSemillas(currentUserId)) }
+                    .toUiStateFlow("Error cargando semillas")
+            } else {
+                flowOf(UiState.Loading)
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val semillaRankingState: StateFlow<List<SemillaRankingItem>> =
+        combine(semillasState, decisionsState) { semState, decState ->
+            val semillas = (semState as? UiState.Success)?.data?.items.orEmpty()
+            val decisions = (decState as? UiState.Success)?.data?.items.orEmpty()
+            SemillaAnalytics.buildRanking(semillas, decisions)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val semillaLogoStyleState: StateFlow<SemillaLogoStyle> =
+        activeProfileFlow.flatMapLatest { profile ->
+            if (profile != null && profile.active) {
+                flow { emitAll(getRepository().createSemillaRepository().observeSemillaLogoStyle(currentUserId)) }
+            } else {
+                flowOf(SemillaLogoStyle.SEMILLA)
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = SemillaLogoStyle.SEMILLA
         )
 
     val metricsState: StateFlow<MinistryMetrics> =
@@ -636,6 +680,12 @@ class MinistryViewModel(
         decisionType: DecisionType,
         eventOrService: String,
         prayerRequest: String?,
+        semillaId: String? = null,
+        semillaName: String? = null,
+        semillaLatitude: Double? = null,
+        semillaLongitude: Double? = null,
+        previousDecisionType: DecisionType? = null,
+        previousSemillaId: String? = null,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -649,7 +699,13 @@ class MinistryViewModel(
                 ageRange = ageRange,
                 decisionType = decisionType,
                 eventOrService = eventOrService,
-                prayerRequest = prayerRequest
+                prayerRequest = prayerRequest,
+                semillaId = semillaId,
+                semillaName = semillaName,
+                semillaLatitude = semillaLatitude,
+                semillaLongitude = semillaLongitude,
+                previousDecisionType = previousDecisionType,
+                previousSemillaId = previousSemillaId
             )
             _isSaving.value = false
             result.onSuccess {
@@ -674,16 +730,93 @@ class MinistryViewModel(
         }
     }
 
-    fun deleteDecision(decisionId: String, onDeleted: () -> Unit) {
+    fun deleteDecision(
+        decisionId: String,
+        linkedSemillaId: String? = null,
+        decisionType: DecisionType? = null,
+        onDeleted: () -> Unit
+    ) {
         viewModelScope.launch {
             _isSaving.value = true
-            val result = getRepository().deleteDecision(decisionId)
+            val result = getRepository().deleteDecision(decisionId, linkedSemillaId, decisionType)
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Registro eliminado"
                 onDeleted()
             }.onFailure { error ->
                 _feedbackMessage.value = error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun saveSemilla(draft: SemillaDraft, onSuccess: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val activeProfile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
+            val isAdmin = activeProfile?.parsedRole?.isAdminOrAbove == true
+            _isSaving.value = true
+            val result = getRepository().createSemillaRepository().saveSemilla(draft, isAdmin)
+            _isSaving.value = false
+            result.onSuccess { id ->
+                _feedbackMessage.value = if (draft.id.isNullOrBlank()) {
+                    "Semilla creada en ${draft.zone}"
+                } else {
+                    "Semilla actualizada"
+                }
+                onSuccess(id)
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun deleteSemilla(semillaId: String, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().createSemillaRepository().deleteSemilla(semillaId)
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "Semilla eliminada"
+                onDeleted()
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun recalculateSemillaStats() {
+        viewModelScope.launch {
+            val semillas = (semillasState.value as? UiState.Success)?.data?.items.orEmpty()
+            val decisions = (decisionsState.value as? UiState.Success)?.data?.items.orEmpty()
+            if (semillas.isEmpty()) return@launch
+            _isSaving.value = true
+            val result = getRepository().createSemillaRepository().recalculateCounters(semillas, decisions)
+            _isSaving.value = false
+            result.onSuccess { count ->
+                _feedbackMessage.value = if (count == 0) {
+                    "Las estadísticas ya están actualizadas"
+                } else {
+                    "Estadísticas sincronizadas ($count semillas)"
+                }
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun updateSemillaLogoStyle(style: SemillaLogoStyle) {
+        viewModelScope.launch {
+            val currentRole = (liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile)?.parsedRole
+            if (currentRole != UserRole.SUPER_ADMIN) {
+                _feedbackMessage.value = "Solo el Super Administrador puede cambiar el logo del mapa."
+                return@launch
+            }
+            _isSaving.value = true
+            val result = getRepository().createSemillaRepository().updateSemillaLogoStyle(style)
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "Logo del mapa actualizado: ${style.labelEs}"
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
             }
         }
     }

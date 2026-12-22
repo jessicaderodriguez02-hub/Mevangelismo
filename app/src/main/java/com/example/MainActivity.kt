@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.LockPerson
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material3.Button
@@ -56,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,16 +96,22 @@ import com.example.ui.screens.DecisionDetailScreen
 import com.example.ui.screens.FollowUpListScreen
 import com.example.ui.screens.LeaderDashboardScreen
 import com.example.ui.screens.QuickRegisterScreen
+import com.example.ui.screens.SemillasScreen
 import com.example.ui.screens.TeamManagementScreen
+import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.RedEvangelismoTheme
 import com.example.viewmodel.MinistryViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private object Routes {
     const val REGISTER = "register"
     const val FOLLOW_UP = "follow_up"
+    const val SEMILLAS = "semillas"
     const val DASHBOARD = "dashboard"
     const val TEAM = "team"
     const val DETAIL = "detail/{decisionId}"
@@ -134,21 +143,38 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
-    val activeAuth = remember { Firebase.auth }
-    var currentUser by remember { mutableStateOf(activeAuth.currentUser) }
+    var activeAuth by remember { mutableStateOf<FirebaseAuth?>(null) }
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(null) }
 
-    DisposableEffect(activeAuth) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        val resolvedAuth = withContext(Dispatchers.IO) { Firebase.auth }
+        currentUser = resolvedAuth.currentUser
+        activeAuth = resolvedAuth
+    }
+
+    val auth = activeAuth
+    if (auth == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MidnightNavy)
+        )
+        return
+    }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
         }
-        activeAuth.addAuthStateListener(listener)
-        onDispose { activeAuth.removeAuthStateListener(listener) }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
     if (user == null) {
         AuthScreen(
-            onAuthSuccess = { currentUser = activeAuth.currentUser }
+            onAuthSuccess = { currentUser = auth.currentUser }
         )
     } else {
         val uid = user.uid
@@ -169,7 +195,9 @@ private fun EvangelismoShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        lazy { CredentialManager.create(context) }
+    }
 
     val viewModel: MinistryViewModel = viewModel(
         key = currentUserId,
@@ -197,6 +225,9 @@ private fun EvangelismoShell(
     val followUpReport by viewModel.followUpReportState.collectAsStateWithLifecycle()
     val authorizedEmailsState by viewModel.authorizedEmailsState.collectAsStateWithLifecycle()
     val teamMembersState by viewModel.teamMembersState.collectAsStateWithLifecycle()
+    val semillasState by viewModel.semillasState.collectAsStateWithLifecycle()
+    val semillaRanking by viewModel.semillaRankingState.collectAsStateWithLifecycle()
+    val semillaLogoStyle by viewModel.semillaLogoStyleState.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val metrics by viewModel.metricsState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
@@ -222,7 +253,7 @@ private fun EvangelismoShell(
             onDeleteMyAccount = {
                 viewModel.deleteOwnAccount {
                     legalDialogTab = null
-                    signOut(credentialManager, scope, onSignedOut)
+                    signOut(credentialManager.value, scope, onSignedOut)
                 }
             },
             onDismiss = { legalDialogTab = null }
@@ -283,7 +314,7 @@ private fun EvangelismoShell(
                         }
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
-                            onClick = { signOut(credentialManager, scope, onSignedOut) },
+                            onClick = { signOut(credentialManager.value, scope, onSignedOut) },
                             modifier = Modifier.testTag("unauthorized_sign_out_button")
                         ) {
                             Text("Cambiar cuenta Gmail")
@@ -329,7 +360,7 @@ private fun EvangelismoShell(
                         Text("Reintentar")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = { signOut(credentialManager, scope, onSignedOut) }) {
+                    OutlinedButton(onClick = { signOut(credentialManager.value, scope, onSignedOut) }) {
                         Text("Cerrar sesión")
                     }
                 }
@@ -354,7 +385,7 @@ private fun EvangelismoShell(
                             title = "Acceso deshabilitado",
                             subtitle = "Tu acceso fue suspendido por el Administrador del ministerio."
                         )
-                        Button(onClick = { signOut(credentialManager, scope, onSignedOut) }) {
+                        Button(onClick = { signOut(credentialManager.value, scope, onSignedOut) }) {
                             Text("Cerrar sesión")
                         }
                     }
@@ -367,6 +398,7 @@ private fun EvangelismoShell(
                 buildList {
                     add(NavTab(Routes.REGISTER, "Registrar", Icons.Rounded.AddCircle, "nav_register"))
                     add(NavTab(Routes.FOLLOW_UP, "Seguimiento", Icons.Rounded.Checklist, "nav_followup"))
+                    add(NavTab(Routes.SEMILLAS, "Semillas", Icons.Rounded.LocationOn, "nav_semillas"))
                     if (role.isAdminOrAbove) {
                         add(NavTab(Routes.DASHBOARD, "Resumen", Icons.Rounded.Analytics, "nav_dashboard"))
                         add(NavTab(Routes.TEAM, "Equipo", Icons.Rounded.Group, "nav_team"))
@@ -380,6 +412,7 @@ private fun EvangelismoShell(
             val isDetailScreen = currentRoute?.startsWith("detail/") == true
 
             val teamList = (teamMembersState as? UiState.Success)?.data.orEmpty()
+            val semillaList = (semillasState as? UiState.Success)?.data?.items.orEmpty()
 
             val density = LocalDensity.current
             var useNavRail by remember { mutableStateOf(false) }
@@ -431,7 +464,7 @@ private fun EvangelismoShell(
                                     }
                                     IconButton(
                                         onClick = {
-                                            signOut(credentialManager, scope, onSignedOut)
+                                            signOut(credentialManager.value, scope, onSignedOut)
                                         },
                                         modifier = Modifier.testTag("sign_out_button")
                                     ) {
@@ -510,8 +543,16 @@ private fun EvangelismoShell(
                                 startDestination = Routes.REGISTER
                             ) {
                                 composable(Routes.REGISTER) {
+                                    val availableRegisterSemillas = remember(semillaList, role, currentUserId) {
+                                        semillaList.filter { it.active && (!role.isSemillaLeader || it.leaderUid == currentUserId) }
+                                    }
+                                    val defaultRegisterSemillaId = remember(availableRegisterSemillas, currentUserId) {
+                                        availableRegisterSemillas.firstOrNull { it.leaderUid == currentUserId }?.id
+                                    }
                                     QuickRegisterScreen(
                                         isSaving = isSaving,
+                                        semillas = availableRegisterSemillas,
+                                        defaultSemillaId = defaultRegisterSemillaId,
                                         onSubmitDecision = { draft, onSuccess ->
                                             viewModel.registerDecision(draft) { decisionId ->
                                                 onSuccess(decisionId)
@@ -546,10 +587,35 @@ private fun EvangelismoShell(
                                     )
                                 }
 
+                                composable(Routes.SEMILLAS) {
+                                    SemillasScreen(
+                                        role = role,
+                                        currentUserId = currentUserId,
+                                        semillasState = semillasState,
+                                        rankedSemillas = semillaRanking,
+                                        teamMembers = teamList,
+                                        isSaving = isSaving,
+                                        onSaveSemilla = viewModel::saveSemilla,
+                                        onDeleteSemilla = viewModel::deleteSemilla,
+                                        onRegisterDecisionForSemilla = { draft, onSuccess ->
+                                            viewModel.registerDecision(draft, onSuccess)
+                                        },
+                                        onRecalculateStats = viewModel::recalculateSemillaStats,
+                                        onShowFeedback = viewModel::showFeedback,
+                                        visibleDecisions = (allDecisionsState as? UiState.Success)?.data?.items.orEmpty(),
+                                        onOpenDecision = { decisionId ->
+                                            navController.navigate(Routes.detail(decisionId))
+                                        },
+                                        logoStyle = semillaLogoStyle,
+                                        onUpdateLogoStyle = viewModel::updateSemillaLogoStyle
+                                    )
+                                }
+
                                 composable(Routes.DASHBOARD) {
                                     LeaderDashboardScreen(
                                         metrics = metrics,
                                         decisionsState = allDecisionsState,
+                                        semillaRanking = semillaRanking,
                                         onShowFeedback = viewModel::showFeedback
                                     )
                                 }
@@ -588,14 +654,36 @@ private fun EvangelismoShell(
                                         role = role,
                                         currentUserId = currentUserId,
                                         teamMembers = teamList,
+                                        semillas = semillaList,
                                         isSaving = isSaving,
                                         onBack = { navController.popBackStack() },
                                         onStatusChange = viewModel::updateFollowUpStatus,
-                                        onUpdateDetails = viewModel::updateDecisionDetails,
+                                        onUpdateDetails = { decisionIdArg, fullName, phone, email, address, ageRange, decisionType, eventOrService, prayerRequest, semillaId, semillaName, semillaLat, semillaLng, prevType, prevSemillaId, onDone ->
+                                            viewModel.updateDecisionDetails(
+                                                decisionId = decisionIdArg,
+                                                fullName = fullName,
+                                                phone = phone,
+                                                email = email,
+                                                address = address,
+                                                ageRange = ageRange,
+                                                decisionType = decisionType,
+                                                eventOrService = eventOrService,
+                                                prayerRequest = prayerRequest,
+                                                semillaId = semillaId,
+                                                semillaName = semillaName,
+                                                semillaLatitude = semillaLat,
+                                                semillaLongitude = semillaLng,
+                                                previousDecisionType = prevType,
+                                                previousSemillaId = prevSemillaId,
+                                                onSuccess = onDone
+                                            )
+                                        },
                                         onAddNote = viewModel::addFollowUpNote,
                                         onDeleteNote = viewModel::deleteFollowUpNote,
                                         onAssignMember = viewModel::assignDecision,
-                                        onDeleteDecision = viewModel::deleteDecision
+                                        onDeleteDecision = { id, semillaId, type, onDeleted ->
+                                            viewModel.deleteDecision(id, semillaId, type, onDeleted)
+                                        }
                                     )
                                 }
                             }

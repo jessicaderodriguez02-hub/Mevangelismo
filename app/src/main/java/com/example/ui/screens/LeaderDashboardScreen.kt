@@ -65,7 +65,8 @@ fun LeaderDashboardScreen(
     metrics: MinistryMetrics,
     decisionsState: UiState<SyncedCollection<Decision>>,
     onShowFeedback: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    semillaRanking: List<com.example.model.SemillaRankingItem> = emptyList()
 ) {
     val context = LocalContext.current
     val allDecisions = (decisionsState as? UiState.Success)?.data?.items.orEmpty()
@@ -257,6 +258,33 @@ fun LeaderDashboardScreen(
                             metrics.byVolunteer.take(5).forEach { (vol, count) ->
                                 BreakdownRow(label = vol, count = count)
                             }
+                        }
+                    }
+                }
+            }
+
+            if (semillaRanking.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(18.dp)
+                    ) {
+                        Text(
+                            text = "Semillas con mayor crecimiento",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        val maxTotal = (semillaRanking.maxOfOrNull { it.total } ?: 0).coerceAtLeast(1).toFloat()
+                        semillaRanking.take(5).forEach { item ->
+                            FunnelProgressRow(
+                                label = "#${item.rank} ${item.semilla.name} (${item.semilla.zone})",
+                                count = item.total,
+                                fraction = item.total / maxTotal,
+                                color = if (item.rank == 1 && item.total > 0) DawnAmber else OliveSage
+                            )
                         }
                     }
                 }
