@@ -47,6 +47,20 @@ jobs:
             fi
           fi
 
+      - name: Restaurar clave de Google Maps (MAPS_API_KEY)
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: |
+          CLEAN_MAPS_KEY="$(printf '%s' "$MAPS_API_KEY" | tr -d '[:space:]')"
+          if [ -n "$CLEAN_MAPS_KEY" ]; then
+            printf 'MAPS_API_KEY=%s\n' "$CLEAN_MAPS_KEY" > .env
+            echo "Clave MAPS_API_KEY configurada en .env para Google Maps oficial."
+          else
+            echo "::warning::Falta el secreto MAPS_API_KEY en GitHub. El APK/AAB usará el mapa de respaldo en lugar de Google Maps oficial. Agrégalo en Settings -> Secrets and variables -> Actions -> New repository secret con nombre MAPS_API_KEY."
+            echo "### Falta configurar MAPS_API_KEY" >> "$GITHUB_STEP_SUMMARY"
+            echo "Agrega el secreto \`MAPS_API_KEY\` en GitHub Settings -> Secrets and variables -> Actions para activar Google Maps oficial en el APK y AAB de Google Play." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Configurar firma debug
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}

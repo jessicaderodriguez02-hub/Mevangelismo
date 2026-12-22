@@ -387,12 +387,22 @@ fun SemillasMapView(
     onHistoricalPinClick: (String) -> Unit = {},
     logoStyle: SemillaLogoStyle = SemillaLogoStyle.SEMILLA
 ) {
-    val mapsKey = remember { com.example.BuildConfig.MAPS_API_KEY.trim() }
-    val hasValidGoogleMapsKey = remember(mapsKey) {
-        mapsKey.isNotEmpty() &&
-            mapsKey != "YOUR_GOOGLE_MAPS_API_KEY" &&
-            !mapsKey.contains("PLACEHOLDER", ignoreCase = true)
+    val context = LocalContext.current
+    val mapsKey = remember(context) {
+        val fromBuildConfig = com.example.BuildConfig.MAPS_API_KEY.trim()
+        if (isUsableMapsApiKey(fromBuildConfig)) {
+            fromBuildConfig
+        } else {
+            runCatching {
+                val appInfo = context.packageManager.getApplicationInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_META_DATA
+                )
+                appInfo.metaData?.getString("com.google.android.geo.API_KEY")?.trim().orEmpty()
+            }.getOrDefault("")
+        }
     }
+    val hasValidGoogleMapsKey = remember(mapsKey) { isUsableMapsApiKey(mapsKey) }
 
     if (hasValidGoogleMapsKey) {
         GoogleSemillasMapView(
@@ -423,27 +433,37 @@ fun SemillasMapView(
                 logoStyle = logoStyle,
                 modifier = Modifier.fillMaxSize()
             )
-            Surface(
-                color = DeepNavySurface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, DawnAmber.copy(alpha = 0.7f)),
-                shadowElevation = 4.dp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 66.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = "Configura MAPS_API_KEY en Secrets para activar Google Maps oficial",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DawnAmber,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+            if (com.example.BuildConfig.DEBUG) {
+                Surface(
+                    color = DeepNavySurface.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, DawnAmber.copy(alpha = 0.7f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 66.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "Configura MAPS_API_KEY en Secrets para activar Google Maps oficial",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DawnAmber,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
     }
+}
+
+private fun isUsableMapsApiKey(rawKey: String): Boolean {
+    val key = rawKey.trim()
+    return key.isNotEmpty() &&
+        key != "YOUR_GOOGLE_MAPS_API_KEY" &&
+        key != "null" &&
+        !key.contains("PLACEHOLDER", ignoreCase = true)
 }
 
 @Composable
@@ -910,7 +930,7 @@ private fun FallbackNativeSemillasMapView(
                 .padding(end = 8.dp, bottom = 6.dp)
         ) {
             Text(
-                text = "© OpenStreetMap / CARTO",
+                text = "© Esri, OpenStreetMap",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

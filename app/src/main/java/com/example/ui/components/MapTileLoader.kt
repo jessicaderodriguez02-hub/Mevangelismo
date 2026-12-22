@@ -48,13 +48,17 @@ object MapProjection {
 
 /**
  * Descarga y cachea (memoria + disco en cacheDir) mosaicos de mapa sin API key
- * con respaldo automático entre CartoDB Voyager, Esri World Street Map y OpenStreetMap.
+ * con respaldo automático entre Esri World Street Map y OpenStreetMap.
  */
 object MapTileLoader {
+    private const val CACHE_DIR_NAME = "map_tiles_v2"
+    private const val LEGACY_CACHE_DIR_NAME = "map_tiles"
+    @Volatile
+    private var clearedLegacyCache = false
+
     private val memoryCache = object : LruCache<String, Bitmap>(96) {}
 
     private fun tileProviders(z: Int, x: Int, y: Int): List<Pair<String, String>> = listOf(
-        "carto" to "https://a.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png",
         "esri" to "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
         "osm" to "https://tile.openstreetmap.org/$z/$x/$y.png"
     )
@@ -68,7 +72,17 @@ object MapTileLoader {
         memoryCache.get(key)?.let { return it }
 
         return withContext(Dispatchers.IO) {
-            val cacheFile = File(context.cacheDir, "map_tiles/${z}_${x}_${y}.png")
+            if (!clearedLegacyCache) {
+                clearedLegacyCache = true
+                runCatching {
+                    val legacyDir = File(context.cacheDir, LEGACY_CACHE_DIR_NAME)
+                    if (legacyDir.exists()) {
+                        legacyDir.deleteRecursively()
+                    }
+                }
+            }
+
+            val cacheFile = File(context.cacheDir, "$CACHE_DIR_NAME/${z}_${x}_${y}.png")
             if (cacheFile.exists() && cacheFile.length() > 128L) {
                 runCatching {
                     BitmapFactory.decodeFile(cacheFile.absolutePath)
