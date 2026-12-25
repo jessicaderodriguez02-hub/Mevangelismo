@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Schedule
@@ -73,10 +74,13 @@ import androidx.compose.ui.window.Dialog
 import com.example.model.DecisionDraft
 import com.example.model.DecisionType
 import com.example.model.STANDARD_AGE_RANGES
+import com.example.model.EVENT_SEMILLA_HOGAR
 import com.example.model.STANDARD_EVENT_ACTIVITIES
+import com.example.model.UserRole
 import com.example.ui.components.DecisionTypeBadge
 import com.example.ui.theme.DawnAmber
 import com.example.ui.theme.DawnAmberContainer
+import com.example.ui.theme.DawnAmberContent
 import com.example.ui.theme.OliveSage
 import com.example.ui.theme.OliveSageContainer
 import kotlinx.coroutines.delay
@@ -97,7 +101,9 @@ fun QuickRegisterScreen(
     onViewDecision: (String) -> Unit,
     modifier: Modifier = Modifier,
     semillas: List<com.example.model.Semilla> = emptyList(),
-    defaultSemillaId: String? = null
+    defaultSemillaId: String? = null,
+    userRole: UserRole = UserRole.LEADER,
+    hasAdminSemillaPermission: Boolean = false
 ) {
     var selectedType by remember { mutableStateOf(DecisionType.ACCEPTANCE) }
     var fullName by remember { mutableStateOf("") }
@@ -131,13 +137,29 @@ fun QuickRegisterScreen(
         }
     }
 
-    LaunchedEffect(semillas, defaultSemillaId) {
-        val defaultMatch = defaultSemillaId?.let { id ->
-            semillas.firstOrNull { it.id == id }
+    val isSemillaHogarEvent = eventOrService.trim().equals(EVENT_SEMILLA_HOGAR, ignoreCase = true)
+    val canRegisterInSemillaEvent = userRole.isAdminOrAbove ||
+        (userRole.isSemillaLeader && semillas.isNotEmpty()) ||
+        (userRole == UserRole.MEMBER && hasAdminSemillaPermission)
+    val isBlockedBySemillaPermission = isSemillaHogarEvent && !canRegisterInSemillaEvent
+
+    LaunchedEffect(isSemillaHogarEvent) {
+        if (!isSemillaHogarEvent) {
+            selectedSemilla = null
+            userTouchedSemilla = false
+        } else if (!userTouchedSemilla) {
+            selectedSemilla = defaultSemillaId?.let { id ->
+                semillas.firstOrNull { it.id == id }
+            }
         }
+    }
+
+    LaunchedEffect(semillas, defaultSemillaId) {
         val currentSelected = selectedSemilla
-        if (!userTouchedSemilla) {
-            selectedSemilla = defaultMatch
+        if (isSemillaHogarEvent && !userTouchedSemilla) {
+            selectedSemilla = defaultSemillaId?.let { id ->
+                semillas.firstOrNull { it.id == id }
+            }
         } else if (currentSelected != null) {
             selectedSemilla = semillas.firstOrNull { it.id == currentSelected.id }
         }
@@ -158,6 +180,14 @@ fun QuickRegisterScreen(
         val cleanPhone = phone.trim()
         val cleanEvent = eventOrService.trim()
         when {
+            isBlockedBySemillaPermission ->
+                validationError = if (userRole.isSemillaLeader) {
+                    "Aún no tienes una semilla asignada. Selecciona otro culto o actividad distinto a Semilla / Hogar."
+                } else {
+                    "Solo tienes permitido registrar en otros cultos o actividades. Solicita permiso a un Administrador para registrar en Semilla / Hogar."
+                }
+            userRole.isSemillaLeader && isSemillaHogarEvent && selectedSemilla == null ->
+                validationError = "Para registrar en Semilla / Hogar debes seleccionar tu propia semilla."
             cleanName.length < 2 ->
                 validationError = "Ingresa el nombre completo (mínimo 2 caracteres)."
             cleanPhone.length < 5 ->
@@ -438,6 +468,7 @@ fun QuickRegisterScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             allEvents.forEach { preset ->
+                                val isLockedPreset = preset == EVENT_SEMILLA_HOGAR && !canRegisterInSemillaEvent
                                 FilterChip(
                                     selected = !isCustomEventSelected && eventOrService.trim() == preset,
                                     onClick = {
@@ -445,6 +476,15 @@ fun QuickRegisterScreen(
                                         isCustomEventSelected = false
                                         validationError = null
                                     },
+                                    leadingIcon = if (isLockedPreset) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Requiere permiso",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
                                     label = { Text(preset) }
                                 )
                             }
@@ -522,12 +562,60 @@ fun QuickRegisterScreen(
                                 .fillMaxWidth()
                                 .testTag("decision_event_input")
                         )
+                        if (isBlockedBySemillaPermission) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = DawnAmberContainer.copy(alpha = 0.72f),
+                                contentColor = DawnAmberContent,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, DawnAmber.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("semilla_permission_warning")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = DawnAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = if (userRole.isSemillaLeader) {
+                                                "Aún no tienes una semilla asignada"
+                                            } else {
+                                                "Solo puedes registrar en otros cultos"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (userRole.isSemillaLeader) {
+                                                "Puedes registrar nuevos creyentes en cualquier otro culto o actividad distinto a Semilla / Hogar, o pedir al Administrador que te asigne tu semilla."
+                                            } else {
+                                                "Tienes permitido registrar nuevos creyentes en otros cultos o actividades, excepto en Semilla / Hogar, a no ser que un Administrador te otorgue permiso."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (semillas.isNotEmpty()) {
                         Column {
                             Text(
-                                text = "Semilla / Grupo en hogar (opcional)",
+                                text = if (userRole.isSemillaLeader) {
+                                    "Semilla / Grupo en hogar (solo la tuya)"
+                                } else {
+                                    "Semilla / Grupo en hogar (opcional)"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -542,7 +630,8 @@ fun QuickRegisterScreen(
                                         userTouchedSemilla = true
                                         selectedSemilla = null
                                     },
-                                    label = { Text("Ninguna") }
+                                    label = { Text("Ninguna") },
+                                    modifier = Modifier.testTag("register_semilla_chip_none")
                                 )
                                 semillas.forEach { sem ->
                                     FilterChip(
@@ -556,6 +645,31 @@ fun QuickRegisterScreen(
                                     )
                                 }
                             }
+                            if (userRole == UserRole.MEMBER && hasAdminSemillaPermission) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Permiso activo del Administrador para registrar en Semilla / Hogar.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OliveSage
+                                )
+                            }
+                        }
+                    } else if (userRole == UserRole.MEMBER && !hasAdminSemillaPermission) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Semilla / Grupo en hogar: Ninguna (requiere permiso del Administrador).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -608,6 +722,7 @@ fun QuickRegisterScreen(
                         QuickRegisterSubmitSection(
                             validationError = validationError,
                             isSaving = isSaving,
+                            enabled = !isBlockedBySemillaPermission,
                             onSubmit = ::submitCurrentForm
                         )
                     }
@@ -638,6 +753,7 @@ fun QuickRegisterScreen(
                             QuickRegisterSubmitSection(
                                 validationError = validationError,
                                 isSaving = isSaving,
+                                enabled = !isBlockedBySemillaPermission,
                                 onSubmit = ::submitCurrentForm,
                                 modifier = Modifier
                                     .widthIn(max = 600.dp)
@@ -655,6 +771,7 @@ fun QuickRegisterScreen(
 private fun QuickRegisterSubmitSection(
     validationError: String?,
     isSaving: Boolean,
+    enabled: Boolean = true,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -679,7 +796,7 @@ private fun QuickRegisterSubmitSection(
 
         Button(
             onClick = onSubmit,
-            enabled = !isSaving,
+            enabled = enabled && !isSaving,
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier
                 .fillMaxWidth()

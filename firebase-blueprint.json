@@ -22,6 +22,10 @@
           "type": "boolean",
           "description": "Indica si la cuenta Gmail tiene acceso habilitado."
         },
+        "canRegisterInSemilla": {
+          "type": "boolean",
+          "description": "Permiso opcional otorgado por un Administrador para que un Colaborador registre nuevos creyentes en Semilla / Hogar."
+        },
         "phone": {
           "type": "string",
           "description": "Número telefónico opcional del integrante o administrador."
@@ -76,6 +80,10 @@
         "active": {
           "type": "boolean",
           "description": "Indica si el miembro está habilitado para acceder y recibir asignaciones."
+        },
+        "canRegisterInSemilla": {
+          "type": "boolean",
+          "description": "Permiso opcional otorgado por un Administrador para que un Colaborador registre nuevos creyentes en Semilla / Hogar."
         },
         "phone": {
           "type": "string",

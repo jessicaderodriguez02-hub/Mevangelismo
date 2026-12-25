@@ -573,7 +573,40 @@ test("Semillas: admin gestiona mapa/coordenadas, líder y colaboradores ven rank
     })
   );
 
-  // Líder de semilla registra un nuevo convertido vinculado a su semilla e incrementa contadores +1
+  // Sin permiso del Administrador, un Colaborador NO puede registrar en Semilla / Hogar aunque aparezca asignado
+  await assertFails(
+    memberDb.collection("decisions").doc("dec_sem_01").set({
+      fullName: "Juan Pérez",
+      phone: "77112233",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: MEMBER_A_UID,
+      registeredByName: "Ana Colaboradora",
+      assignedToUid: MEMBER_A_UID,
+      assignedToName: "Ana Colaboradora",
+      semillaId: "sem_atiq_01",
+      semillaName: "Semilla Betel",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin otorga permiso canRegisterInSemilla a Ana -> ahora sí puede registrar en Semilla / Hogar e incrementar +1
+  await assertSucceeds(
+    adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      canRegisterInSemilla: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(MEMBER_A_UID).update({
+      canRegisterInSemilla: true,
+      updatedAt: now,
+    })
+  );
   await assertSucceeds(
     memberDb.collection("decisions").doc("dec_sem_01").set({
       fullName: "Juan Pérez",
@@ -1119,6 +1152,304 @@ test("Colaborador y Líder de Semilla pueden ver y editar su propio perfil sin e
   );
 });
 
+test("Restricciones Semilla / Hogar: líder solo en su semilla u otros cultos; colaborador requiere permiso de Admin", async () => {
+  await seedTeam();
+  const leaderUid = "semilla_leader_perm_001";
+  const leaderEmail = "lider.perm@gmail.com";
+  const otherLeaderUid = "semilla_leader_perm_002";
+  const otherLeaderEmail = "lider.otro@gmail.com";
+  const past = new Date(Date.now() - 20000);
+  const now = new Date(Date.now() - 1000);
 
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("authorized_emails").doc(leaderEmail).set({
+      email: leaderEmail,
+      name: "Pedro Líder",
+      role: "semilla_leader",
+      active: true,
+      invitedByUid: SUPER_ADMIN_UID,
+      invitedByName: "Wilfredo RB",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(leaderUid).set({
+      name: "Pedro Líder",
+      email: leaderEmail,
+      role: "semilla_leader",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("authorized_emails").doc(otherLeaderEmail).set({
+      email: otherLeaderEmail,
+      name: "Sofía Líder",
+      role: "semilla_leader",
+      active: true,
+      invitedByUid: SUPER_ADMIN_UID,
+      invitedByName: "Wilfredo RB",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(otherLeaderUid).set({
+      name: "Sofía Líder",
+      email: otherLeaderEmail,
+      role: "semilla_leader",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("semillas").doc("sem_pedro").set({
+      name: "Semilla Pedro",
+      zone: "Atiquizaya",
+      latitude: 13.9765,
+      longitude: -89.7521,
+      leaderUid: leaderUid,
+      leaderName: "Pedro Líder",
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("semillas").doc("sem_sofia").set({
+      name: "Semilla Sofía",
+      zone: "Turín",
+      latitude: 13.9619,
+      longitude: -89.7825,
+      leaderUid: otherLeaderUid,
+      leaderName: "Sofía Líder",
+      active: true,
+      acceptancesCount: 0,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 0,
+      createdByUid: ADMIN_UID,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
 
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const leaderDb = testEnv
+    .authenticatedContext(leaderUid, { email: leaderEmail, email_verified: true })
+    .firestore();
+  const memberDb = testEnv
+    .authenticatedContext(MEMBER_A_UID, { email: MEMBER_A_EMAIL, email_verified: true })
+    .firestore();
 
+  // 1) Líder de Semilla SÍ puede registrar en otro culto (sin semilla)
+  await assertSucceeds(
+    leaderDb.collection("decisions").doc("dec_l_culto").set({
+      fullName: "Carlos Culto",
+      phone: "70011223",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Culto Domingo",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Líder",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2) Líder de Semilla SÍ puede registrar en Semilla / Hogar con SU propia semilla
+  await assertSucceeds(
+    leaderDb.collection("decisions").doc("dec_l_own").set({
+      fullName: "Lucía Propia",
+      phone: "70011224",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Líder",
+      semillaId: "sem_pedro",
+      semillaName: "Semilla Pedro",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 3) Líder de Semilla NO puede registrar en otra semilla ni en Semilla / Hogar sin semilla
+  await assertFails(
+    leaderDb.collection("decisions").doc("dec_l_other").set({
+      fullName: "Intruso Otra",
+      phone: "70011225",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Líder",
+      semillaId: "sem_sofia",
+      semillaName: "Semilla Sofía",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("decisions").doc("dec_l_other_culto").set({
+      fullName: "Intruso Culto Con Semilla",
+      phone: "70011226",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Culto Domingo",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Líder",
+      semillaId: "sem_sofia",
+      semillaName: "Semilla Sofía",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("decisions").doc("dec_l_nosem").set({
+      fullName: "Sin Semilla",
+      phone: "70011227",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: leaderUid,
+      registeredByName: "Pedro Líder",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  // Líder tampoco puede cambiar su registro de culto a Semilla / Hogar sin semilla
+  await assertFails(
+    leaderDb.collection("decisions").doc("dec_l_culto").update({
+      eventOrService: "Semilla / Hogar",
+      updatedAt: now,
+    })
+  );
+
+  // 4) Colaborador estándar SÍ puede registrar en otro culto (sin semilla)
+  await assertSucceeds(
+    memberDb.collection("decisions").doc("dec_m_culto").set({
+      fullName: "Marta Culto",
+      phone: "71112233",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Culto Domingo",
+      registeredByUid: MEMBER_A_UID,
+      registeredByName: "Ana Colaboradora",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 5) Colaborador estándar NO puede registrar en Semilla / Hogar, vincular semilla ni tocar contadores
+  await assertFails(
+    memberDb.collection("decisions").doc("dec_m_sem").set({
+      fullName: "No Permitido Semilla",
+      phone: "71112234",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: MEMBER_A_UID,
+      registeredByName: "Ana Colaboradora",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("decisions").doc("dec_m_sem_id").set({
+      fullName: "No Permitido Con ID",
+      phone: "71112235",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Culto Domingo",
+      registeredByUid: MEMBER_A_UID,
+      registeredByName: "Ana Colaboradora",
+      semillaId: "sem_pedro",
+      semillaName: "Semilla Pedro",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("decisions").doc("dec_m_culto").update({
+      eventOrService: "Semilla / Hogar",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("semillas").doc("sem_pedro").update({
+      acceptancesCount: 1,
+      reconciliationsCount: 0,
+      totalDecisionsCount: 1,
+      updatedAt: now,
+    })
+  );
+
+  // 6) Colaborador NO puede auto-otorgarse canRegisterInSemilla
+  await assertFails(
+    memberDb.collection("users").doc(MEMBER_A_UID).update({
+      canRegisterInSemilla: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      canRegisterInSemilla: true,
+      updatedAt: now,
+    })
+  );
+
+  // 7) Administrador otorga permiso en batch (authorized_emails + users) -> Colaborador ahora SÍ puede
+  const grantBatch = adminDb.batch();
+  grantBatch.update(adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL), {
+    canRegisterInSemilla: true,
+    updatedAt: now,
+  });
+  grantBatch.update(adminDb.collection("users").doc(MEMBER_A_UID), {
+    canRegisterInSemilla: true,
+    updatedAt: now,
+  });
+  await assertSucceeds(grantBatch.commit());
+
+  await assertSucceeds(
+    memberDb.collection("decisions").doc("dec_m_sem_ok").set({
+      fullName: "Permitido Por Admin",
+      phone: "71112236",
+      decisionType: "RECONCILIATION",
+      eventOrService: "Semilla / Hogar",
+      registeredByUid: MEMBER_A_UID,
+      registeredByName: "Ana Colaboradora",
+      semillaId: "sem_sofia",
+      semillaName: "Semilla Sofía",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      registeredAtMillis: Date.now(),
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("semillas").doc("sem_sofia").update({
+      acceptancesCount: 0,
+      reconciliationsCount: 1,
+      totalDecisionsCount: 1,
+      lastDecisionAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+});

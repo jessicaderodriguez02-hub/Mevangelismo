@@ -126,6 +126,7 @@ fun TeamManagementScreen(
         isSuperAdminSelf: Boolean,
         onDone: () -> Unit
     ) -> Unit)? = null,
+    onUpdateSemillaPermission: ((invite: AuthorizedEmail, allowed: Boolean, existingUid: String?) -> Unit)? = null,
     onShowFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -475,6 +476,11 @@ fun TeamManagementScreen(
                                             inviteToDeactivate = invite
                                         }
                                     },
+                                    onSemillaPermissionToggle = if (onUpdateSemillaPermission != null) {
+                                        { allowed ->
+                                            onUpdateSemillaPermission(invite, allowed, linkedUser?.id)
+                                        }
+                                    } else null,
                                     onDelete = { inviteToDelete = invite }
                                 )
                             }
@@ -588,6 +594,7 @@ private fun AuthorizedMemberCard(
     onWhatsAppClick: (() -> Unit)?,
     onRoleChange: (UserRole) -> Unit,
     onActiveToggle: (Boolean) -> Unit,
+    onSemillaPermissionToggle: ((Boolean) -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val isLeaderRole = invite.parsedRole.isAdminOrAbove
@@ -781,6 +788,45 @@ private fun AuthorizedMemberCard(
                         label = { Text("Administrador") },
                         modifier = Modifier.testTag("role_chip_leader_${invite.email}")
                     )
+                }
+                if (invite.parsedRole == UserRole.MEMBER && onSemillaPermissionToggle != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = null,
+                                tint = if (invite.canRegisterInSemilla) OliveSage else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Permiso para Semilla / Hogar",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Permite registrar nuevos creyentes en Semilla / Hogar",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = invite.canRegisterInSemilla,
+                                enabled = !isSaving,
+                                onCheckedChange = onSemillaPermissionToggle,
+                                modifier = Modifier.testTag("toggle_semilla_permission_${invite.email}")
+                            )
+                        }
+                    }
                 }
                 if (isCurrentUser) {
                     Spacer(modifier = Modifier.height(6.dp))

@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +22,8 @@ import com.example.data.EvangelismRepository
 import com.example.model.AuthorizedEmail
 import com.example.model.Decision
 import com.example.model.DecisionDraft
+import com.example.model.EVENT_SEMILLA_HOGAR
+import com.example.model.Semilla
 import com.example.model.SyncedCollection
 import com.example.model.UiState
 import com.example.model.UserRole
@@ -477,4 +481,123 @@ class ExampleRobolectricTest {
     assertEquals("+52 55 2233 44551", savedPhone)
     assertEquals("525599887766", savedWhatsapp)
   }
+
+  @Test
+  fun `quick register sets semilla to none when event is not semilla hogar`() {
+    val ledSemilla = Semilla(
+      id = "sem_1",
+      name = "Casa Luz",
+      zone = "Atiquizaya",
+      latitude = 13.977,
+      longitude = -89.754,
+      leaderUid = "leader_1",
+      active = true
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        QuickRegisterScreen(
+          isSaving = false,
+          semillas = listOf(ledSemilla),
+          defaultSemillaId = ledSemilla.id,
+          onSubmitDecision = { _, _ -> },
+          onViewDecision = {}
+        )
+      }
+    }
+
+    // Por defecto inicia en "Culto Domingo" -> debe estar en "Ninguna"
+    composeTestRule.onNodeWithTag("register_semilla_chip_none").performScrollTo().assertIsSelected()
+    composeTestRule.onNodeWithTag("register_semilla_chip_sem_1").assertIsNotSelected()
+
+    // Al seleccionar "Semilla / Hogar" -> selecciona por defecto la semilla del líder
+    composeTestRule.onNodeWithText(EVENT_SEMILLA_HOGAR).performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("register_semilla_chip_sem_1").performScrollTo().assertIsSelected()
+    composeTestRule.onNodeWithTag("register_semilla_chip_none").assertIsNotSelected()
+
+    // Al cambiar a otro culto distinto a "Semilla / Hogar" -> vuelve a "Ninguna"
+    composeTestRule.onNodeWithText("Culto Martes").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("register_semilla_chip_none").performScrollTo().assertIsSelected()
+    composeTestRule.onNodeWithTag("register_semilla_chip_sem_1").assertIsNotSelected()
+  }
+
+  @Test
+  fun `member without admin permission sees warning and cannot save semilla hogar event`() {
+    var submittedDraft: DecisionDraft? = null
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        QuickRegisterScreen(
+          isSaving = false,
+          semillas = emptyList(),
+          userRole = UserRole.MEMBER,
+          hasAdminSemillaPermission = false,
+          onSubmitDecision = { draft, onSuccess ->
+            submittedDraft = draft
+            onSuccess("dec_ok")
+          },
+          onViewDecision = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("decision_name_input").performTextInput("Carlos Culto")
+    composeTestRule.onNodeWithTag("decision_phone_input").performTextInput("71234567")
+    // En "Culto Domingo" sí puede guardar
+    composeTestRule.onNodeWithTag("save_decision_button").assertIsEnabled()
+
+    // Al seleccionar "Semilla / Hogar" aparece el aviso y se bloquea el botón Guardar
+    composeTestRule.onNodeWithText(EVENT_SEMILLA_HOGAR).performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("semilla_permission_warning").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("save_decision_button").assertIsNotEnabled()
+
+    // Al volver a "Culto Martes" desaparece el aviso y puede registrar normalmente
+    composeTestRule.onNodeWithText("Culto Martes").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("save_decision_button").assertIsEnabled().performClick()
+    assertNotNull(submittedDraft)
+    assertEquals("Culto Martes", submittedDraft?.eventOrService)
+    assertNull(submittedDraft?.semillaId)
+  }
+
+  @Test
+  fun `admin can toggle semilla permission switch for collaborator in team management`() {
+    var toggledEmail: String? = null
+    var toggledAllowed: Boolean? = null
+
+    val collaboratorInvite = AuthorizedEmail(
+      email = "ana.colab@gmail.com",
+      name = "Ana Colaboradora",
+      role = UserRole.MEMBER.value,
+      active = true,
+      canRegisterInSemilla = false
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        TeamManagementScreen(
+          currentRole = UserRole.LEADER,
+          currentUserEmail = "admin.lider@gmail.com",
+          authorizedEmailsState = UiState.Success(listOf(collaboratorInvite)),
+          teamUsersState = UiState.Success(emptyList()),
+          isSaving = false,
+          onInviteMember = { _, _, _, _, _ -> },
+          onUpdateAccess = { _, _, _, _ -> },
+          onRemoveAccess = { _, _ -> },
+          onUpdateSemillaPermission = { invite, allowed, _ ->
+            toggledEmail = invite.email
+            toggledAllowed = allowed
+          }
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("toggle_semilla_permission_ana.colab@gmail.com")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .performClick()
+
+    assertEquals("ana.colab@gmail.com", toggledEmail)
+    assertEquals(true, toggledAllowed)
+  }
 }
+

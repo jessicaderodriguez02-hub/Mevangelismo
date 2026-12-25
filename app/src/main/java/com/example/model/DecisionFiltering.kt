@@ -16,11 +16,13 @@ val STANDARD_AGE_RANGES = listOf(
 
 const val AGE_RANGE_UNSPECIFIED = "Sin especificar"
 
+const val EVENT_SEMILLA_HOGAR = "Semilla / Hogar"
+
 val STANDARD_EVENT_ACTIVITIES = listOf(
     "Culto Domingo",
     "Culto Martes",
     "Viernes Oración",
-    "Semilla / Hogar",
+    EVENT_SEMILLA_HOGAR,
     "Evangelismo Calle",
     "Servicio Especial"
 )

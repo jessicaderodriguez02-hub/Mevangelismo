@@ -119,6 +119,7 @@ fun SemillasScreen(
     onOpenDecision: (String) -> Unit = {},
     logoStyle: SemillaLogoStyle = SemillaLogoStyle.SEMILLA,
     onUpdateLogoStyle: (SemillaLogoStyle) -> Unit = {},
+    hasAdminSemillaPermission: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -597,7 +598,9 @@ fun SemillasScreen(
 
                     selectedItem?.let { item ->
                         val canEditThisSemilla = isAdmin || item.semilla.leaderUid == currentUserId
-                        val canAddDecision = isAdmin || !isSemillaLeader || item.semilla.leaderUid == currentUserId
+                        val canAddDecision = isAdmin ||
+                            (isSemillaLeader && item.semilla.leaderUid == currentUserId) ||
+                            (role == UserRole.MEMBER && hasAdminSemillaPermission)
                         SelectedSemillaMapCard(
                             item = item,
                             canEdit = canEditThisSemilla,
@@ -669,6 +672,7 @@ fun SemillasScreen(
                         rankedItems = growthRanking,
                         isAdmin = isAdmin,
                         isSemillaLeader = isSemillaLeader,
+                        hasMemberSemillaPermission = role == UserRole.MEMBER && hasAdminSemillaPermission,
                         currentUserId = currentUserId,
                         isSaving = isSaving,
                         ownDecisions = myOwnDecisionsInSemilla,
@@ -878,6 +882,7 @@ private fun SemillasGrowthRankingList(
     rankedItems: List<SemillaRankingItem>,
     isAdmin: Boolean,
     isSemillaLeader: Boolean,
+    hasMemberSemillaPermission: Boolean,
     currentUserId: String,
     isSaving: Boolean,
     ownDecisions: List<Decision>,
@@ -973,7 +978,9 @@ private fun SemillasGrowthRankingList(
             items(rankedItems, key = { it.semilla.id }) { item ->
                 val isTop = item.rank == 1 && item.total > 0
                 val canEdit = isAdmin || item.semilla.leaderUid == currentUserId
-                val canAddDecision = isAdmin || !isSemillaLeader || item.semilla.leaderUid == currentUserId
+                val canAddDecision = isAdmin ||
+                    (isSemillaLeader && item.semilla.leaderUid == currentUserId) ||
+                    hasMemberSemillaPermission
 
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

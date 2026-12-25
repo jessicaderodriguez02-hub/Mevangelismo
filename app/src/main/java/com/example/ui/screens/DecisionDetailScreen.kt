@@ -93,6 +93,7 @@ fun DecisionDetailScreen(
     decisionState: UiState<Decision?>,
     role: UserRole,
     currentUserId: String,
+    canRegisterInSemilla: Boolean = false,
     teamMembers: List<UserProfile>,
     isSaving: Boolean,
     onBack: () -> Unit,
@@ -237,11 +238,12 @@ fun DecisionDetailScreen(
                         (role == UserRole.MEMBER && (decision.registeredByUid == currentUserId || decision.assignedToUid == currentUserId))
                     val canDeleteDecision = role.isAdminOrAbove ||
                         (role.isSemillaLeader && decision.registeredByUid == currentUserId)
-                    val editableSemillas = remember(semillas, role, currentUserId) {
-                        if (role.isSemillaLeader) {
-                            semillas.filter { it.leaderUid == currentUserId }
-                        } else {
-                            semillas
+                    val editableSemillas = remember(semillas, role, currentUserId, canRegisterInSemilla) {
+                        when {
+                            role.isAdminOrAbove -> semillas
+                            role.isSemillaLeader -> semillas.filter { it.leaderUid == currentUserId }
+                            canRegisterInSemilla -> semillas
+                            else -> emptyList()
                         }
                     }
                     val liveSemilla = remember(semillas, decision.semillaId) {

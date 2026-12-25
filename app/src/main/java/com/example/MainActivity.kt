@@ -590,16 +590,32 @@ private fun EvangelismoShell(
                                 startDestination = Routes.REGISTER
                             ) {
                                 composable(Routes.REGISTER) {
-                                    val availableRegisterSemillas = remember(semillaList, role, currentUserId) {
-                                        semillaList.filter { it.active && (!role.isSemillaLeader || it.leaderUid == currentUserId) }
+                                    val availableRegisterSemillas = remember(
+                                        semillaList,
+                                        role,
+                                        currentUserId,
+                                        profile.canRegisterInSemilla
+                                    ) {
+                                        when {
+                                            role.isAdminOrAbove -> semillaList.filter { it.active }
+                                            role.isSemillaLeader -> semillaList.filter { it.active && it.leaderUid == currentUserId }
+                                            profile.canRegisterInSemilla -> semillaList.filter { it.active }
+                                            else -> emptyList()
+                                        }
                                     }
-                                    val defaultRegisterSemillaId = remember(availableRegisterSemillas, currentUserId) {
-                                        availableRegisterSemillas.firstOrNull { it.leaderUid == currentUserId }?.id
+                                    val defaultRegisterSemillaId = remember(availableRegisterSemillas, currentUserId, role) {
+                                        if (role.isSemillaLeader || role.isAdminOrAbove) {
+                                            availableRegisterSemillas.firstOrNull { it.leaderUid == currentUserId }?.id
+                                        } else {
+                                            null
+                                        }
                                     }
                                     QuickRegisterScreen(
                                         isSaving = isSaving,
                                         semillas = availableRegisterSemillas,
                                         defaultSemillaId = defaultRegisterSemillaId,
+                                        userRole = role,
+                                        hasAdminSemillaPermission = profile.canRegisterInSemilla,
                                         onSubmitDecision = { draft, onSuccess ->
                                             viewModel.registerDecision(draft) { decisionId ->
                                                 onSuccess(decisionId)
@@ -654,7 +670,8 @@ private fun EvangelismoShell(
                                             navController.navigate(Routes.detail(decisionId))
                                         },
                                         logoStyle = semillaLogoStyle,
-                                        onUpdateLogoStyle = viewModel::updateSemillaLogoStyle
+                                        onUpdateLogoStyle = viewModel::updateSemillaLogoStyle,
+                                        hasAdminSemillaPermission = profile.canRegisterInSemilla
                                     )
                                 }
 
@@ -680,6 +697,7 @@ private fun EvangelismoShell(
                                         currentUserProfile = profile,
                                         onInviteMemberWithContact = viewModel::inviteTeamMember,
                                         onUpdateMemberProfile = viewModel::updateTeamMemberProfile,
+                                        onUpdateSemillaPermission = viewModel::updateMemberSemillaPermission,
                                         onShowFeedback = viewModel::showFeedback
                                     )
                                 }
@@ -700,6 +718,7 @@ private fun EvangelismoShell(
                                         decisionState = detailState,
                                         role = role,
                                         currentUserId = currentUserId,
+                                        canRegisterInSemilla = profile.canRegisterInSemilla,
                                         teamMembers = teamList,
                                         semillas = semillaList,
                                         isSaving = isSaving,

@@ -193,12 +193,17 @@ class MinistryViewModel(
             }
             when (userDoc) {
                 is LiveDocState.Exists -> {
-                    val inviteRole = (inviteDoc as? LiveDocState.Exists)?.data?.role
-                    if (!isSuper && inviteRole != null && userDoc.data.role != inviteRole) {
-                        userDoc.data.copy(role = inviteRole)
-                    } else {
-                        userDoc.data
+                    val inviteData = (inviteDoc as? LiveDocState.Exists)?.data
+                    val inviteRole = inviteData?.role
+                    val inviteCanSemilla = inviteData?.canRegisterInSemilla
+                    var resolved = userDoc.data
+                    if (!isSuper && inviteRole != null && resolved.role != inviteRole) {
+                        resolved = resolved.copy(role = inviteRole)
                     }
+                    if (!isSuper && inviteCanSemilla != null && resolved.canRegisterInSemilla != inviteCanSemilla) {
+                        resolved = resolved.copy(canRegisterInSemilla = inviteCanSemilla)
+                    }
+                    resolved
                 }
                 LiveDocState.Pending -> status.profile
                 LiveDocState.Missing -> null
@@ -615,6 +620,31 @@ class MinistryViewModel(
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
                 if (isSelfDeactivating) verifyAccessAndProfile()
+            }
+        }
+    }
+
+    fun updateMemberSemillaPermission(
+        invite: AuthorizedEmail,
+        allowed: Boolean,
+        existingUserUid: String?
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().updateSemillaRegistrationPermission(
+                invite = invite,
+                allowed = allowed,
+                existingUserUid = existingUserUid
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = if (allowed) {
+                    "Permiso de registro en Semilla / Hogar otorgado a ${invite.name}"
+                } else {
+                    "Permiso de registro en Semilla / Hogar revocado a ${invite.name}"
+                }
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
             }
         }
     }

@@ -104,9 +104,11 @@ class EvangelismRepository(
             var invitePhone: String? = null
             var inviteWhatsapp: String? = null
             var invitePhoto: String? = null
+            var inviteCanRegisterInSemilla = false
 
             if (isSuperAdmin) {
                 expectedRole = UserRole.SUPER_ADMIN
+                inviteCanRegisterInSemilla = true
                 // Mantener oculto al Super Administrador: no dejar registro en authorized_emails
                 runCatching {
                     db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower).delete().await()
@@ -141,6 +143,7 @@ class EvangelismRepository(
                     UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
                     else -> UserRole.MEMBER
                 }
+                inviteCanRegisterInSemilla = inviteSnap.getBoolean("canRegisterInSemilla") == true
                 val invitedName = inviteSnap.getString("name")?.trim()
                 if (!invitedName.isNullOrBlank() && user.displayName.isNullOrBlank()) {
                     preferredName = invitedName.take(100)
@@ -159,6 +162,7 @@ class EvangelismRepository(
                     "email" to emailLower,
                     "role" to expectedRole.value,
                     "active" to true,
+                    "canRegisterInSemilla" to inviteCanRegisterInSemilla,
                     "phone" to invitePhone,
                     "whatsapp" to inviteWhatsapp,
                     "photoBase64" to invitePhoto,
@@ -175,6 +179,7 @@ class EvangelismRepository(
                             email = emailLower,
                             role = expectedRole.value,
                             active = true,
+                            canRegisterInSemilla = inviteCanRegisterInSemilla,
                             phone = invitePhone,
                             whatsapp = inviteWhatsapp,
                             photoBase64 = invitePhoto,
@@ -204,6 +209,7 @@ class EvangelismRepository(
             val resolvedPhoto = existing.photoBase64 ?: invitePhoto
             val needsSync = existing.role != expectedRole.value ||
                 !existing.active ||
+                (!isSuperAdmin && existing.canRegisterInSemilla != inviteCanRegisterInSemilla) ||
                 (existing.phone == null && invitePhone != null) ||
                 (existing.whatsapp == null && inviteWhatsapp != null) ||
                 (existing.photoBase64 == null && invitePhoto != null)
@@ -214,6 +220,9 @@ class EvangelismRepository(
                     "active" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (!isSuperAdmin && existing.canRegisterInSemilla != inviteCanRegisterInSemilla) {
+                    updates["canRegisterInSemilla"] = inviteCanRegisterInSemilla
+                }
                 if (existing.phone == null && invitePhone != null) updates["phone"] = invitePhone
                 if (existing.whatsapp == null && inviteWhatsapp != null) updates["whatsapp"] = inviteWhatsapp
                 if (existing.photoBase64 == null && invitePhoto != null) updates["photoBase64"] = invitePhoto
@@ -225,6 +234,7 @@ class EvangelismRepository(
                         existing.copy(
                             role = expectedRole.value,
                             active = true,
+                            canRegisterInSemilla = if (isSuperAdmin) true else inviteCanRegisterInSemilla,
                             phone = resolvedPhone,
                             whatsapp = resolvedWhatsapp,
                             photoBase64 = resolvedPhoto
@@ -716,6 +726,44 @@ class EvangelismRepository(
                     .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
             }
 
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Concede o revoca el permiso especial para que un Colaborador pueda registrar en Semilla / Hogar.
+     */
+    suspend fun updateSemillaRegistrationPermission(
+        invite: AuthorizedEmail,
+        allowed: Boolean,
+        existingUserUid: String?
+    ): Result<Unit> {
+        val emailLower = invite.email.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+        return try {
+            requireUserId()
+            require(emailLower != SUPER_ADMIN_EMAIL) {
+                "No es posible modificar este acceso."
+            }
+            val payload = mapOf(
+                "canRegisterInSemilla" to allowed,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existingUserUid.isNullOrBlank()) {
+                val batch = db.batch()
+                batch.update(db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower), payload)
+                batch.update(db.collection(USERS_COLLECTION).document(existingUserUid), payload)
+                batch.commit().awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            } else {
+                db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+                    .update(payload)
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

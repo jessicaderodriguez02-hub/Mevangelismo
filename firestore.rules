@@ -99,6 +99,12 @@ service cloud.firestore {
       return hasValidTeamUser() && currentUserRole() == 'semilla_leader';
     }
 
+    // Verifica si el Colaborador tiene permiso explícito del Administrador para registrar en Semilla / Hogar
+    function memberHasSemillaPermission() {
+      return get(userDocPath()).data.get('canRegisterInSemilla', false) == true
+        && get(inviteDocPath(authEmailLower())).data.get('canRegisterInSemilla', false) == true;
+    }
+
     function isOwnerOfSemillaData(data) {
       return ('leaderUid' in data) && data.leaderUid == request.auth.uid;
     }
@@ -123,6 +129,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.role in ['super_admin', 'leader', 'semilla_leader', 'member']
         && data.active is bool
+        && (!('canRegisterInSemilla' in data) || data.canRegisterInSemilla is bool)
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
         && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
@@ -137,6 +144,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
         && data.role in ['super_admin', 'leader', 'semilla_leader', 'member']
         && data.active is bool
+        && (!('canRegisterInSemilla' in data) || data.canRegisterInSemilla is bool)
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
         && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
@@ -217,7 +225,7 @@ service cloud.firestore {
 
       allow create: if isValidEmailKey(emailKey)
         && incoming().keys().hasAll(['email', 'name', 'role', 'active', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
         && isValidInvite(incoming())
         && incoming().email == emailKey
         && incoming().invitedByUid == request.auth.uid
@@ -237,7 +245,7 @@ service cloud.firestore {
         && (
           (isActiveLeader()
             && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
           (hasVerifiedEmail()
             && authEmailLower() == emailKey
             && existing().active == true
@@ -274,13 +282,16 @@ service cloud.firestore {
         && request.auth.uid == userId
         && hasVerifiedEmail()
         && incoming().keys().hasAll(['name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'createdAt', 'updatedAt'])
         && isValidUser(incoming())
         && incoming().email.lower() == authEmailLower()
         && incoming().active == true
         && (
           (isSuperAdmin() && incoming().role == 'super_admin') ||
-          (hasActiveInvite() && incoming().role == inviteRole() && incoming().role in ['leader', 'semilla_leader', 'member'])
+          (hasActiveInvite()
+            && incoming().role == inviteRole()
+            && incoming().role in ['leader', 'semilla_leader', 'member']
+            && incoming().get('canRegisterInSemilla', false) == get(inviteDocPath(authEmailLower())).data.get('canRegisterInSemilla', false))
         );
 
       allow update: if isSignedIn()
@@ -295,19 +306,20 @@ service cloud.firestore {
             && incoming().role == 'super_admin'
             && incoming().active == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
-          // Líder/Admin gestiona rol, acceso y contacto de otros integrantes o propio contacto (nunca al Super Admin ni su propio rol)
+          // Líder/Admin gestiona rol, acceso, permiso de semilla y contacto de otros integrantes o propio contacto
           (isActiveLeader()
             && existing().email.lower() != 'wilfredorb@gmail.com'
             && incoming().role in ['leader', 'semilla_leader', 'member']
             && (isSuperAdmin() || request.auth.uid != userId || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
-          // Integrante autorizado sincroniza su rol desde su invitación activa o edita su nombre/contacto
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
+          // Integrante autorizado sincroniza su rol/permiso desde su invitación activa o edita su nombre/contacto
           (request.auth.uid == userId
             && hasActiveInvite()
             && incoming().role == inviteRole()
             && incoming().role in ['leader', 'semilla_leader', 'member']
             && incoming().active == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']))
+            && incoming().get('canRegisterInSemilla', false) == get(inviteDocPath(authEmailLower())).data.get('canRegisterInSemilla', false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId)
@@ -356,9 +368,17 @@ service cloud.firestore {
           isActiveLeader() ||
           (
             hasValidTeamUser()
-            && currentUserRole() in ['semilla_leader', 'member']
             && (!('assignedToUid' in incoming()) || incoming().assignedToUid == request.auth.uid)
-            && (currentUserRole() != 'semilla_leader' || !('semillaId' in incoming()) || isOwnerOfSemilla(incoming().semillaId))
+            && (
+              (currentUserRole() == 'semilla_leader'
+                && (!('semillaId' in incoming()) || isOwnerOfSemilla(incoming().semillaId))
+                && (incoming().eventOrService.lower() != 'semilla / hogar' || 'semillaId' in incoming())) ||
+              (currentUserRole() == 'member'
+                && (
+                  (incoming().eventOrService.lower() != 'semilla / hogar' && !('semillaId' in incoming())) ||
+                  memberHasSemillaPermission()
+                ))
+            )
           )
         );
 
@@ -396,10 +416,16 @@ service cloud.firestore {
               // Líder de Semilla: solo modifica registros que él mismo agregó y solo vinculados a su propia semilla
               (currentUserRole() == 'semilla_leader'
                 && existing().registeredByUid == request.auth.uid
-                && (!('semillaId' in incoming()) || isOwnerOfSemilla(incoming().semillaId))) ||
-              // Colaborador estándar: mantiene permisos sobre los suyos o asignados
+                && (!('semillaId' in incoming()) || isOwnerOfSemilla(incoming().semillaId))
+                && (incoming().eventOrService.lower() != 'semilla / hogar' || 'semillaId' in incoming())) ||
+              // Colaborador estándar: mantiene permisos sobre los suyos o asignados, sin registrar en Semilla / Hogar sin permiso
               (currentUserRole() == 'member'
-                && (existing().registeredByUid == request.auth.uid || ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid)))
+                && (existing().registeredByUid == request.auth.uid || ('assignedToUid' in existing() && existing().assignedToUid == request.auth.uid))
+                && (
+                  (!('semillaId' in incoming()) && incoming().eventOrService.lower() != 'semilla / hogar') ||
+                  (incoming().eventOrService == existing().eventOrService && incoming().get('semillaId', '') == existing().get('semillaId', '')) ||
+                  memberHasSemillaPermission()
+                ))
             ))
         )
         && isValidDecision(incoming());
@@ -454,8 +480,9 @@ service cloud.firestore {
                   'acceptancesCount', 'reconciliationsCount', 'totalDecisionsCount',
                   'lastDecisionAtMillis', 'updatedAt'
                 ])) ||
-              // Colaborador estándar (no Líder de Semilla) puede actualizar contadores ±1 al vincular una decisión
+              // Colaborador estándar con permiso del Administrador puede actualizar contadores ±1 al vincular una decisión
               (currentUserRole() == 'member'
+                && memberHasSemillaPermission()
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'acceptancesCount', 'reconciliationsCount', 'totalDecisionsCount',
                   'lastDecisionAtMillis', 'updatedAt'
