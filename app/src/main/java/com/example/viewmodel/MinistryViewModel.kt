@@ -538,6 +538,43 @@ class MinistryViewModel(
         }
     }
 
+    fun updateOwnProfile(
+        name: String,
+        phone: String?,
+        whatsapp: String?,
+        photoBase64: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val activeProfile = liveProfileState.value
+                ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
+            val email = activeProfile?.email?.trim().orEmpty()
+            if (email.isBlank()) {
+                _feedbackMessage.value = "No se encontró el perfil actual para actualizar."
+                return@launch
+            }
+            val isSuper = activeProfile?.parsedRole == UserRole.SUPER_ADMIN ||
+                email.equals(EvangelismRepository.SUPER_ADMIN_EMAIL, ignoreCase = true)
+            _isSaving.value = true
+            val result = getRepository().updateTeamMemberProfile(
+                emailKey = email,
+                name = name,
+                phone = phone,
+                whatsapp = whatsapp,
+                photoBase64 = photoBase64,
+                existingUserUid = currentUserId,
+                isSuperAdminSelf = isSuper
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "Tu perfil se actualizó correctamente"
+                onSuccess()
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
     fun updateAuthorizedAccess(
         invite: AuthorizedEmail,
         newRole: com.example.model.UserRole,

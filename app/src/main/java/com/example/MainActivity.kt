@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -91,6 +93,7 @@ import com.example.model.UserRole
 import com.example.ui.components.EmptyMinistryState
 import com.example.ui.components.LegalDocumentTab
 import com.example.ui.components.LegalPolicyDialog
+import com.example.ui.components.MyProfileDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DecisionDetailScreen
 import com.example.ui.screens.FollowUpListScreen
@@ -98,8 +101,11 @@ import com.example.ui.screens.LeaderDashboardScreen
 import com.example.ui.screens.QuickRegisterScreen
 import com.example.ui.screens.SemillasScreen
 import com.example.ui.screens.TeamManagementScreen
+import com.example.ui.theme.DawnAmber
+import com.example.ui.theme.DawnAmberContainer
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.RedEvangelismoTheme
+import com.example.util.MemberAvatar
 import com.example.viewmodel.MinistryViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -235,6 +241,7 @@ private fun EvangelismoShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var legalDialogTab by remember { mutableStateOf<LegalDocumentTab?>(null) }
+    var showMyProfileDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(feedbackMessage) {
         val msg = feedbackMessage ?: return@LaunchedEffect
@@ -413,6 +420,27 @@ private fun EvangelismoShell(
 
             val teamList = (teamMembersState as? UiState.Success)?.data.orEmpty()
             val semillaList = (semillasState as? UiState.Success)?.data?.items.orEmpty()
+            val ledSemillaNames = remember(semillaList, currentUserId) {
+                semillaList.filter { it.leaderUid == currentUserId }.map { it.name }
+            }
+
+            if (showMyProfileDialog) {
+                MyProfileDialog(
+                    profile = profile,
+                    ledSemillaNames = ledSemillaNames,
+                    isSaving = isSaving,
+                    onDismiss = { if (!isSaving) showMyProfileDialog = false },
+                    onUpdateProfile = { name, phone, whatsapp, photoBase64, onSuccess ->
+                        viewModel.updateOwnProfile(
+                            name = name,
+                            phone = phone,
+                            whatsapp = whatsapp,
+                            photoBase64 = photoBase64,
+                            onSuccess = onSuccess
+                        )
+                    }
+                )
+            }
 
             val density = LocalDensity.current
             var useNavRail by remember { mutableStateOf(false) }
@@ -439,20 +467,39 @@ private fun EvangelismoShell(
                                     titleContentColor = MaterialTheme.colorScheme.onSurface
                                 ),
                                 title = {
-                                    Column {
+                                    Column(
+                                        modifier = Modifier
+                                            .clickable { showMyProfileDialog = true }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("header_profile_trigger")
+                                    ) {
                                         Text(
                                             text = stringResource(R.string.app_name),
-                                            style = MaterialTheme.typography.titleLarge
+                                            style = MaterialTheme.typography.titleLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "${profile.name} · ${role.labelEs}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 },
                                 actions = {
+                                    MemberAvatar(
+                                        name = profile.name.ifBlank { role.labelEs },
+                                        photoBase64 = profile.photoBase64,
+                                        accentColor = if (role == UserRole.SUPER_ADMIN) DawnAmber else MaterialTheme.colorScheme.primary,
+                                        containerColor = if (role == UserRole.SUPER_ADMIN) DawnAmberContainer else MaterialTheme.colorScheme.primaryContainer,
+                                        size = 32.dp,
+                                        showCameraBadge = false,
+                                        onClick = { showMyProfileDialog = true },
+                                        modifier = Modifier.testTag("my_profile_button")
+                                    )
                                     IconButton(
                                         onClick = { legalDialogTab = LegalDocumentTab.TERMS },
                                         modifier = Modifier.testTag("legal_policies_button")

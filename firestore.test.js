@@ -964,5 +964,161 @@ test("Configuración global de logo: solo el Super Administrador puede elegir en
   await assertFails(superDb.collection("app_settings").doc("map_style").delete());
 });
 
+test("Colaborador y Líder de Semilla pueden ver y editar su propio perfil sin escalar rol ni modificar otros usuarios", async () => {
+  await seedTeam();
+  const SEMILLA_LEADER_UID = "semilla_leader_004";
+  const SEMILLA_LEADER_EMAIL = "lider.semilla@gmail.com";
+  const INACTIVE_UID = "inactive_member_005";
+  const INACTIVE_EMAIL = "inactivo@gmail.com";
+  const past = new Date(Date.now() - 20000);
+  const now = new Date(Date.now() - 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("authorized_emails").doc(SEMILLA_LEADER_EMAIL).set({
+      email: SEMILLA_LEADER_EMAIL,
+      name: "Marta Semilla",
+      role: "semilla_leader",
+      active: true,
+      invitedByUid: SUPER_ADMIN_UID,
+      invitedByName: "Wilfredo RB",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(SEMILLA_LEADER_UID).set({
+      name: "Marta Semilla",
+      email: SEMILLA_LEADER_EMAIL,
+      role: "semilla_leader",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("authorized_emails").doc(INACTIVE_EMAIL).set({
+      email: INACTIVE_EMAIL,
+      name: "Usuario Inactivo",
+      role: "member",
+      active: false,
+      invitedByUid: SUPER_ADMIN_UID,
+      invitedByName: "Wilfredo RB",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(INACTIVE_UID).set({
+      name: "Usuario Inactivo",
+      email: INACTIVE_EMAIL,
+      role: "member",
+      active: false,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const memberDb = testEnv
+    .authenticatedContext(MEMBER_A_UID, {
+      email: MEMBER_A_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const leaderDb = testEnv
+    .authenticatedContext(SEMILLA_LEADER_UID, {
+      email: SEMILLA_LEADER_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+  const inactiveDb = testEnv
+    .authenticatedContext(INACTIVE_UID, {
+      email: INACTIVE_EMAIL,
+      email_verified: true,
+    })
+    .firestore();
+
+  // Colaborador lee y actualiza su propio perfil + contacto en batch
+  await assertSucceeds(memberDb.collection("users").doc(MEMBER_A_UID).get());
+  const memberBatch = memberDb.batch();
+  memberBatch.update(memberDb.collection("authorized_emails").doc(MEMBER_A_EMAIL), {
+    name: "Ana María Colab",
+    phone: "+503 7000-1111",
+    whatsapp: "+503 7000-1111",
+    photoBase64: "abc123base64",
+    updatedAt: now,
+  });
+  memberBatch.update(memberDb.collection("users").doc(MEMBER_A_UID), {
+    name: "Ana María Colab",
+    phone: "+503 7000-1111",
+    whatsapp: "+503 7000-1111",
+    photoBase64: "abc123base64",
+    updatedAt: now,
+  });
+  await assertSucceeds(memberBatch.commit());
+
+  // Líder de Semilla lee y actualiza su propio perfil + contacto en batch
+  await assertSucceeds(leaderDb.collection("users").doc(SEMILLA_LEADER_UID).get());
+  const leaderBatch = leaderDb.batch();
+  leaderBatch.update(leaderDb.collection("authorized_emails").doc(SEMILLA_LEADER_EMAIL), {
+    name: "Marta de López",
+    phone: "+503 7222-3333",
+    whatsapp: "+503 7222-4444",
+    photoBase64: "xyz987base64",
+    updatedAt: now,
+  });
+  leaderBatch.update(leaderDb.collection("users").doc(SEMILLA_LEADER_UID), {
+    name: "Marta de López",
+    phone: "+503 7222-3333",
+    whatsapp: "+503 7222-4444",
+    photoBase64: "xyz987base64",
+    updatedAt: now,
+  });
+  await assertSucceeds(leaderBatch.commit());
+
+  // Prohibido cambiar su propio rol o estado active en authorized_emails
+  await assertFails(
+    memberDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      role: "leader",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("authorized_emails").doc(SEMILLA_LEADER_EMAIL).update({
+      role: "leader",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("authorized_emails").doc(SEMILLA_LEADER_EMAIL).update({
+      active: false,
+      updatedAt: now,
+    })
+  );
+
+  // Prohibido modificar el perfil de otro integrante
+  await assertFails(
+    leaderDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      name: "Intrusión",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("users").doc(SEMILLA_LEADER_UID).update({
+      name: "Intrusión",
+      updatedAt: now,
+    })
+  );
+
+  // Cuenta desactivada NO puede auto-editarse ni reactivarse
+  await assertFails(
+    inactiveDb.collection("authorized_emails").doc(INACTIVE_EMAIL).update({
+      name: "Reactivar",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    inactiveDb.collection("authorized_emails").doc(INACTIVE_EMAIL).update({
+      active: true,
+      updatedAt: now,
+    })
+  );
+});
+
+
 
 

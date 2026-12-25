@@ -226,8 +226,7 @@ service cloud.firestore {
           (isActiveLeader() && emailKey != 'wilfredorb@gmail.com' && incoming().role in ['leader', 'semilla_leader', 'member'])
         );
 
-      allow update: if isActiveLeader()
-        && isValidEmailKey(emailKey)
+      allow update: if isValidEmailKey(emailKey)
         && emailKey != 'wilfredorb@gmail.com'
         && isValidInvite(incoming())
         && incoming().email == existing().email
@@ -235,8 +234,17 @@ service cloud.firestore {
         && incoming().invitedByUid == existing().invitedByUid
         && incoming().invitedByName == existing().invitedByName
         && incoming().role in ['leader', 'semilla_leader', 'member']
-        && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']);
+        && (
+          (isActiveLeader()
+            && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
+          (hasVerifiedEmail()
+            && authEmailLower() == emailKey
+            && existing().active == true
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']))
+        );
 
       allow delete: if isValidEmailKey(emailKey)
         && emailKey != 'wilfredorb@gmail.com'
