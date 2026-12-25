@@ -55,7 +55,7 @@ class ExampleRobolectricTest {
   fun `read app_name from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("Red Evangelismo", appName)
+    assertEquals("CAPES JUDA", appName)
     assertTrue(appName.length <= 30)
   }
 

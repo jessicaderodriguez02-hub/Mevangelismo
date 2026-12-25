@@ -118,7 +118,7 @@ object MapTileLoader {
                 connectTimeout = 6000
                 readTimeout = 8000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "RedEvangelismo/1.0 (Android; support@redevangelismo.app)")
+                setRequestProperty("User-Agent", "CAPESJUDA/1.0 (Android)")
                 setRequestProperty("Accept", "image/png,image/*;q=0.8")
             }
             val code = connection.responseCode

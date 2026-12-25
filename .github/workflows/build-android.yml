@@ -120,14 +120,14 @@ jobs:
       - name: Subir APK listo para instalar
         uses: actions/upload-artifact@v4
         with:
-          name: RedEvangelismo-APK
+          name: CAPES-JUDA-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Subir AAB de depuración (solo pruebas, NO Google Play)
         uses: actions/upload-artifact@v4
         with:
-          name: RedEvangelismo-Debug-NoSubirAPlayStore-AAB
+          name: CAPES-JUDA-Debug-NoSubirAPlayStore-AAB
           path: app/build/outputs/bundle/debug/app-debug.aab
           if-no-files-found: error
 
@@ -142,14 +142,14 @@ jobs:
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
             ./gradlew :app:bundleRelease --no-daemon
             echo "### AAB Release para Google Play generado" >> "$GITHUB_STEP_SUMMARY"
-            echo "Descarga el artifact **RedEvangelismo-PlayStore-Release-AAB** (\`app-release.aab\`) para subirlo a Google Play Console." >> "$GITHUB_STEP_SUMMARY"
+            echo "Descarga el artifact **CAPES-JUDA-PlayStore-Release-AAB** (\`app-release.aab\`) para subirlo a Google Play Console." >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" | grep -E "SHA-?1:|SHA-?256:" >> "$GITHUB_STEP_SUMMARY" || true
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             echo "built=true" >> "$GITHUB_OUTPUT"
           else
             echo "### Falta configurar la firma Release para Google Play" >> "$GITHUB_STEP_SUMMARY"
-            echo "No se generó **RedEvangelismo-PlayStore-Release-AAB** porque faltan los secretos \`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\` y \`RELEASE_KEY_PASSWORD\` en GitHub Settings -> Secrets and variables -> Actions." >> "$GITHUB_STEP_SUMMARY"
+            echo "No se generó **CAPES-JUDA-PlayStore-Release-AAB** porque faltan los secretos \`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\` y \`RELEASE_KEY_PASSWORD\` en GitHub Settings -> Secrets and variables -> Actions." >> "$GITHUB_STEP_SUMMARY"
             echo "built=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -157,6 +157,6 @@ jobs:
         if: steps.release_build.outputs.built == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: RedEvangelismo-PlayStore-Release-AAB
+          name: CAPES-JUDA-PlayStore-Release-AAB
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

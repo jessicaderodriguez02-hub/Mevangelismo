@@ -91,7 +91,7 @@ fun LegalPolicyDialog(
             title = { Text("¿Eliminar tu cuenta de acceso?") },
             text = {
                 Text(
-                    "Advertencia: Si eliminas tu cuenta, perderás el acceso a Red Evangelismo de inmediato y tu perfil será borrado. " +
+                    "Advertencia: Si eliminas tu cuenta, perderás el acceso a CAPES JUDA de inmediato y tu perfil será borrado. " +
                         "Las fichas ministeriales que hayas registrado permanecerán bajo resguardo del Administrador del ministerio. ¿Deseas continuar?"
                 )
             },
@@ -196,7 +196,7 @@ fun LegalPolicyDialog(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Red Evangelismo · Vigente dic. 2026",
+                                    text = "CAPES JUDA · Vigente dic. 2026",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -324,7 +324,7 @@ fun LegalPolicyDialog(
                             LegalSectionCard(
                                 number = "01",
                                 title = "Objeto de la aplicación",
-                                body = "Red Evangelismo es una herramienta pastoral sin fines de lucro diseñada para registrar decisiones de fe y coordinar el seguimiento espiritual de nuevos convertidos en actividades, cultos y campañas evangelísticas."
+                                body = "CAPES JUDA es una herramienta pastoral sin fines de lucro diseñada para registrar decisiones de fe y coordinar el seguimiento espiritual de nuevos convertidos en actividades, cultos y campañas evangelísticas."
                             )
                             LegalSectionCard(
                                 number = "02",
@@ -365,7 +365,7 @@ fun LegalPolicyDialog(
                             LegalSectionCard(
                                 number = "01",
                                 title = "Responsable y finalidad de los datos",
-                                body = "Los datos ingresados en Red Evangelismo son administrados exclusivamente por el equipo del Ministerio de Evangelismo con fines pastorales, de oración y discipulado cristiano. No utilizamos publicidad ni vendemos información."
+                                body = "Los datos ingresados en CAPES JUDA son administrados exclusivamente por el equipo del Ministerio de Evangelismo con fines pastorales, de oración y discipulado cristiano. No utilizamos publicidad ni vendemos información."
                             )
                             LegalSectionCard(
                                 number = "02",
@@ -384,7 +384,7 @@ fun LegalPolicyDialog(
                             LegalSectionCard(
                                 number = "04",
                                 title = "Permisos del dispositivo",
-                                body = "Red Evangelismo solicita únicamente permisos estándar de red (Internet y estado de conexión) para autenticar y sincronizar registros. No accedemos a cámara, micrófono, ubicación en segundo plano, contactos ni archivos personales. Al pulsar 'Llamar' o 'WhatsApp', se abre la aplicación externa de llamadas o mensajería elegida por acción directa del usuario."
+                                body = "CAPES JUDA solicita únicamente permisos estándar de red (Internet y estado de conexión) para autenticar y sincronizar registros. No accedemos a cámara, micrófono, ubicación en segundo plano, contactos ni archivos personales. Al pulsar 'Llamar' o 'WhatsApp', se abre la aplicación externa de llamadas o mensajería elegida por acción directa del usuario."
                             )
                             LegalSectionCard(
                                 number = "05",
@@ -412,7 +412,7 @@ fun LegalPolicyDialog(
                                 body = if (isSuperAdmin) {
                                     "Los colaboradores y administradores pueden eliminar su propio perfil y acceso desde esta sección, o solicitar la revocación al Administrador. La cuenta de administración principal requiere transferir o contactar soporte del proyecto para evitar dejar el equipo sin administración."
                                 } else {
-                                    "Puedes eliminar tu perfil y revocar tu acceso a Red Evangelismo en cualquier momento desde el botón inferior o solicitándolo al Administrador del ministerio."
+                                    "Puedes eliminar tu perfil y revocar tu acceso a CAPES JUDA en cualquier momento desde el botón inferior o solicitándolo al Administrador del ministerio."
                                 }
                             )
 

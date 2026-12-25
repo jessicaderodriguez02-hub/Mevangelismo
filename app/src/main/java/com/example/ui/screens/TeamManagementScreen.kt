@@ -214,7 +214,7 @@ fun TeamManagementScreen(
                         isTargetAdmin ->
                             "Advertencia: Si desactivas la cuenta de Administrador de ${target.name} (${target.email}), perderá el acceso a la aplicación de inmediato."
                         else ->
-                            "Si desactivas a ${target.name} (${target.email}), perderá el acceso a Red Evangelismo hasta que vuelvas a activarlo."
+                            "Si desactivas a ${target.name} (${target.email}), perderá el acceso a CAPES JUDA hasta que vuelvas a activarlo."
                     }
                 )
             },
@@ -951,7 +951,7 @@ private fun openTeamWhatsApp(
     WhatsAppHelper.openWhatsAppChat(
         context = context,
         rawPhone = rawNumber,
-        message = "¡Hola $firstName! Te escribo desde Red Evangelismo."
+        message = "¡Hola $firstName! Te escribo desde CAPES JUDA."
     ).onFailure { err ->
         onShowFeedback(err.localizedMessage ?: "No se pudo abrir WhatsApp.")
     }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Red Evangelismo"
+rootProject.name = "CAPES JUDA"
 
 include(":app")

@@ -322,7 +322,7 @@ fun FollowUpReportDialog(
                             val text = CsvExporter.buildFilteredReportText(report)
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Reporte de Seguimiento - Red Evangelismo")
+                                putExtra(Intent.EXTRA_SUBJECT, "Reporte de Seguimiento - CAPES JUDA")
                                 putExtra(Intent.EXTRA_TEXT, text)
                             }
                             context.startActivity(

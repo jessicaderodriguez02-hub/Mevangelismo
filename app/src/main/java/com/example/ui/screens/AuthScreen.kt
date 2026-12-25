@@ -204,7 +204,7 @@ fun AuthScreen(
                                     .padding(14.dp)
                             ) {
                                 Text(
-                                    text = "Red Evangelismo",
+                                    text = "CAPES JUDA",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

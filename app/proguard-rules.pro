@@ -1,4 +1,4 @@
-# Reglas ProGuard / R8 para Red Evangelismo
+# Reglas ProGuard / R8 para CAPES JUDA
 
 # Conservar atributos necesarios para reflexión de Cloud Firestore y trazas legibles en Play Console
 -keepattributes SourceFile,LineNumberTable

@@ -72,7 +72,7 @@ object CsvExporter {
 
     fun buildFilteredReportText(report: com.example.model.FollowUpReport): String {
         val sb = StringBuilder()
-        sb.appendLine("Reporte de Seguimiento - Red Evangelismo")
+        sb.appendLine("Reporte de Seguimiento - CAPES JUDA")
         sb.appendLine("========================================")
         if (report.appliedFiltersSummary.isEmpty()) {
             sb.appendLine("Filtros: Todos los registros")

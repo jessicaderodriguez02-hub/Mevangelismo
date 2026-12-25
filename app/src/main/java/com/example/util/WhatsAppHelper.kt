@@ -40,9 +40,9 @@ object WhatsAppHelper {
 
         return when (template) {
             WhatsAppTemplate.WELCOME ->
-                "¡Hola $firstName! Te saludamos con cariño del equipo de Red Evangelismo. Qué alegría tu decisión de fe en $eventText. Estamos orando por ti y a tu disposición."
+                "¡Hola $firstName! Te saludamos con cariño del equipo de CAPES JUDA. Qué alegría tu decisión de fe en $eventText. Estamos orando por ti y a tu disposición."
             WhatsAppTemplate.PRAYER ->
-                "¡Hola $firstName! Te saludamos de Red Evangelismo. Seguimos orando por ti esta semana. ¿Hay algún motivo especial por el que podamos orar?"
+                "¡Hola $firstName! Te saludamos de CAPES JUDA. Seguimos orando por ti esta semana. ¿Hay algún motivo especial por el que podamos orar?"
             WhatsAppTemplate.INVITATION ->
                 "¡Hola $firstName! Nos encantará verte en nuestra próxima reunión de iglesia. Cuenta con nosotros para acompañarte en tus primeros pasos."
         }
