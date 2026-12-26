@@ -1453,3 +1453,158 @@ test("Restricciones Semilla / Hogar: líder solo en su semilla u otros cultos; c
     })
   );
 });
+
+test("Chat de Anuncios: exclusivo para Administradores y Líderes de Semilla; solo Administradores pueden borrar y cada usuario actualiza su lectura", async () => {
+  await seedTeam();
+  const leaderUid = "semilla_leader_chat_001";
+  const leaderEmail = "lider.chat@gmail.com";
+  const past = new Date(Date.now() - 20000);
+  const now = new Date(Date.now() - 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("authorized_emails").doc(leaderEmail).set({
+      email: leaderEmail,
+      name: "Marcos Semilla",
+      role: "semilla_leader",
+      active: true,
+      invitedByUid: SUPER_ADMIN_UID,
+      invitedByName: "Wilfredo RB",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(leaderUid).set({
+      name: "Marcos Semilla",
+      email: leaderEmail,
+      role: "semilla_leader",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const superDb = testEnv
+    .authenticatedContext(SUPER_ADMIN_UID, { email: SUPER_ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const leaderDb = testEnv
+    .authenticatedContext(leaderUid, { email: leaderEmail, email_verified: true })
+    .firestore();
+  const memberDb = testEnv
+    .authenticatedContext(MEMBER_A_UID, { email: MEMBER_A_EMAIL, email_verified: true })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(OUTSIDER_UID, { email: OUTSIDER_EMAIL, email_verified: true })
+    .firestore();
+
+  // Super Admin, Admin y Líder de Semilla SÍ pueden publicar anuncios/mensajes
+  await assertSucceeds(
+    superDb.collection("announcements").doc("msg_super").set({
+      text: "Reunión general este sábado a las 5:00 PM.",
+      important: true,
+      senderUid: SUPER_ADMIN_UID,
+      senderName: "Wilfredo RB",
+      senderRole: "super_admin",
+      createdAtMillis: Date.now() - 5000,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("announcements").doc("msg_admin").set({
+      text: "Favor traer reportes de semillas.",
+      important: false,
+      senderUid: ADMIN_UID,
+      senderName: "Carlos Admin",
+      senderRole: "leader",
+      createdAtMillis: Date.now() - 3000,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    leaderDb.collection("announcements").doc("msg_leader").set({
+      text: "Confirmado, allí estaremos.",
+      important: false,
+      senderUid: leaderUid,
+      senderName: "Marcos Semilla",
+      senderRole: "semilla_leader",
+      createdAtMillis: Date.now() - 1000,
+      createdAt: now,
+    })
+  );
+
+  // Líder de Semilla SÍ puede leer el chat; NO puede falsificar rol ni editar ni borrar mensajes
+  await assertSucceeds(leaderDb.collection("announcements").get());
+  await assertFails(
+    leaderDb.collection("announcements").doc("msg_spoof").set({
+      text: "Soy admin",
+      important: true,
+      senderUid: leaderUid,
+      senderName: "Marcos Semilla",
+      senderRole: "leader",
+      createdAtMillis: Date.now(),
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("announcements").doc("msg_leader").update({
+      text: "Editado",
+    })
+  );
+  await assertFails(leaderDb.collection("announcements").doc("msg_leader").delete());
+  await assertFails(leaderDb.collection("announcements").doc("msg_admin").delete());
+
+  // Colaborador (member) e intruso NO pueden leer ni escribir ni borrar en el chat
+  await assertFails(memberDb.collection("announcements").get());
+  await assertFails(
+    memberDb.collection("announcements").doc("msg_member").set({
+      text: "No permitido",
+      important: false,
+      senderUid: MEMBER_A_UID,
+      senderName: "Ana Colaboradora",
+      senderRole: "semilla_leader",
+      createdAtMillis: Date.now(),
+      createdAt: now,
+    })
+  );
+  await assertFails(outsiderDb.collection("announcements").get());
+
+  // Mensaje vacío o demasiado largo es rechazado
+  await assertFails(
+    adminDb.collection("announcements").doc("msg_empty").set({
+      text: "",
+      important: false,
+      senderUid: ADMIN_UID,
+      senderName: "Carlos Admin",
+      senderRole: "leader",
+      createdAtMillis: Date.now(),
+      createdAt: now,
+    })
+  );
+
+  // Cada usuario actualiza su propia marca lastChatReadAtMillis, nunca la de otro
+  await assertSucceeds(
+    leaderDb.collection("users").doc(leaderUid).update({
+      lastChatReadAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    superDb.collection("users").doc(SUPER_ADMIN_UID).update({
+      lastChatReadAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    adminDb.collection("users").doc(leaderUid).update({
+      lastChatReadAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+
+  // Administrador SÍ puede borrar cualquier mensaje para no cargar demasiado el chat
+  await assertSucceeds(adminDb.collection("announcements").doc("msg_leader").delete());
+  await assertSucceeds(adminDb.collection("announcements").doc("msg_super").delete());
+});
+

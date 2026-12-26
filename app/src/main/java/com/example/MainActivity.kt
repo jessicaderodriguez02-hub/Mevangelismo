@@ -1,11 +1,16 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +33,13 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.LockPerson
 import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -94,6 +102,7 @@ import com.example.ui.components.EmptyMinistryState
 import com.example.ui.components.LegalDocumentTab
 import com.example.ui.components.LegalPolicyDialog
 import com.example.ui.components.MyProfileDialog
+import com.example.ui.screens.AnnouncementsChatScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DecisionDetailScreen
 import com.example.ui.screens.FollowUpListScreen
@@ -105,6 +114,8 @@ import com.example.ui.theme.DawnAmber
 import com.example.ui.theme.DawnAmberContainer
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.RedEvangelismoTheme
+import com.example.ui.theme.TerracottaRose
+import com.example.util.ChatNotificationHelper
 import com.example.util.MemberAvatar
 import com.example.viewmodel.MinistryViewModel
 import com.google.firebase.Firebase
@@ -112,6 +123,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private object Routes {
@@ -120,6 +132,7 @@ private object Routes {
     const val SEMILLAS = "semillas"
     const val DASHBOARD = "dashboard"
     const val TEAM = "team"
+    const val CHAT = "announcements_chat"
     const val DETAIL = "detail/{decisionId}"
 
     fun detail(decisionId: String) = "detail/$decisionId"
@@ -133,22 +146,41 @@ private data class NavTab(
 )
 
 class MainActivity : ComponentActivity() {
+    private var openChatFromNotification by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(ChatNotificationHelper.EXTRA_OPEN_CHAT, false) == true) {
+            openChatFromNotification = true
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
             RedEvangelismoTheme {
-                AppContent()
+                AppContent(
+                    openChatRequested = openChatFromNotification,
+                    onConsumeOpenChat = { openChatFromNotification = false }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(ChatNotificationHelper.EXTRA_OPEN_CHAT, false)) {
+            openChatFromNotification = true
         }
     }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    openChatRequested: Boolean = false,
+    onConsumeOpenChat: () -> Unit = {}
+) {
     var activeAuth by remember { mutableStateOf<FirebaseAuth?>(null) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(null) }
 
@@ -187,6 +219,8 @@ fun AppContent() {
         key(uid) {
             EvangelismoShell(
                 currentUserId = uid,
+                openChatRequested = openChatRequested,
+                onConsumeOpenChat = onConsumeOpenChat,
                 onSignedOut = { currentUser = null }
             )
         }
@@ -197,6 +231,8 @@ fun AppContent() {
 @Composable
 private fun EvangelismoShell(
     currentUserId: String,
+    openChatRequested: Boolean,
+    onConsumeOpenChat: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -234,6 +270,9 @@ private fun EvangelismoShell(
     val semillasState by viewModel.semillasState.collectAsStateWithLifecycle()
     val semillaRanking by viewModel.semillaRankingState.collectAsStateWithLifecycle()
     val semillaLogoStyle by viewModel.semillaLogoStyleState.collectAsStateWithLifecycle()
+    val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
+    val unreadChatCount by viewModel.unreadChatCountState.collectAsStateWithLifecycle()
+    val effectiveChatReadAtMillis by viewModel.effectiveChatReadAtMillisState.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val metrics by viewModel.metricsState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
@@ -242,6 +281,25 @@ private fun EvangelismoShell(
     val snackbarHostState = remember { SnackbarHostState() }
     var legalDialogTab by remember { mutableStateOf<LegalDocumentTab?>(null) }
     var showMyProfileDialog by remember { mutableStateOf(false) }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(ChatNotificationHelper.hasNotificationPermission(context))
+    }
+    var promptedNotifOnce by remember { mutableStateOf(false) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+    }
+
+    LaunchedEffect(currentUserId) {
+        val localRead = withContext(Dispatchers.IO) {
+            ChatNotificationHelper.getLocalLastReadMillis(context, currentUserId)
+        }
+        if (localRead > 0L) {
+            viewModel.seedLocalChatReadMillis(localRead)
+        }
+    }
 
     LaunchedEffect(feedbackMessage) {
         val msg = feedbackMessage ?: return@LaunchedEffect
@@ -417,6 +475,86 @@ private fun EvangelismoShell(
             val navBackStackEntry by navController.currentBackStackEntryAsState()
             val currentRoute = navBackStackEntry?.destination?.route
             val isDetailScreen = currentRoute?.startsWith("detail/") == true
+            val isChatScreen = currentRoute == Routes.CHAT
+            val canAccessChat = role != UserRole.MEMBER
+            val hideChrome = isDetailScreen || isChatScreen
+
+            var lastNotifiedUnreadCount by remember(currentUserId) { mutableStateOf(0) }
+            var lastReadBeforeOpenChat by remember { mutableStateOf(0L) }
+
+            // Create notification channel & gently request POST_NOTIFICATIONS after initial window sync completes
+            LaunchedEffect(canAccessChat) {
+                if (canAccessChat) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    withContext(Dispatchers.IO) {
+                        ChatNotificationHelper.ensureChannel(context)
+                    }
+                    if (!promptedNotifOnce &&
+                        !hasNotifPermission &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        // Allow Activity SurfaceSyncGroup transaction to finish before presenting system dialog
+                        delay(1500L)
+                        promptedNotifOnce = true
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                } else {
+                    withContext(Dispatchers.IO) {
+                        ChatNotificationHelper.clearBadge(context)
+                    }
+                }
+            }
+
+            // Navigate straight to chat when tapping notification
+            LaunchedEffect(openChatRequested, canAccessChat) {
+                if (openChatRequested) {
+                    onConsumeOpenChat()
+                    if (canAccessChat) {
+                        navController.navigate(Routes.CHAT) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            }
+
+            // Sync phone app icon badge count via Android NotificationChannel(showBadge=true) + setNumber()
+            val announcementItems = (announcementsState as? UiState.Success)?.data?.items.orEmpty()
+            LaunchedEffect(canAccessChat, isChatScreen, unreadChatCount, announcementItems.size, hasNotifPermission) {
+                if (!canAccessChat) {
+                    if (lastNotifiedUnreadCount > 0) {
+                        withContext(Dispatchers.IO) { ChatNotificationHelper.clearBadge(context) }
+                        lastNotifiedUnreadCount = 0
+                    }
+                    return@LaunchedEffect
+                }
+                if (isChatScreen) {
+                    viewModel.setChatScreenVisible(true)
+                    withContext(Dispatchers.IO) { ChatNotificationHelper.clearBadge(context) }
+                    lastNotifiedUnreadCount = 0
+                    viewModel.markChatAsRead { persistedMillis ->
+                        ChatNotificationHelper.saveLocalLastReadMillis(context, currentUserId, persistedMillis)
+                    }
+                } else {
+                    viewModel.setChatScreenVisible(false)
+                    if (unreadChatCount == 0 && lastNotifiedUnreadCount == 0) {
+                        return@LaunchedEffect
+                    }
+                    val latestForeign = announcementItems.lastOrNull { it.senderUid != currentUserId }
+                    val shouldAlert = unreadChatCount > lastNotifiedUnreadCount
+                    withFrameNanos { }
+                    withContext(Dispatchers.IO) {
+                        ChatNotificationHelper.updateUnreadBadge(
+                            context = context,
+                            unreadCount = unreadChatCount,
+                            latestSenderName = latestForeign?.senderName,
+                            latestMessagePreview = latestForeign?.text,
+                            shouldAlert = shouldAlert
+                        )
+                    }
+                    lastNotifiedUnreadCount = unreadChatCount
+                }
+            }
 
             val teamList = (teamMembersState as? UiState.Success)?.data.orEmpty()
             val semillaList = (semillasState as? UiState.Success)?.data?.items.orEmpty()
@@ -460,7 +598,7 @@ private fun EvangelismoShell(
                     contentWindowInsets = WindowInsets.safeDrawing,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
-                        if (!isDetailScreen) {
+                        if (!hideChrome) {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
                                     containerColor = MaterialTheme.colorScheme.surface,
@@ -490,6 +628,43 @@ private fun EvangelismoShell(
                                     }
                                 },
                                 actions = {
+                                    if (canAccessChat) {
+                                        IconButton(
+                                            onClick = {
+                                                lastReadBeforeOpenChat = effectiveChatReadAtMillis
+                                                navController.navigate(Routes.CHAT) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("open_chat_button")
+                                        ) {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (unreadChatCount > 0) {
+                                                        Badge(
+                                                            containerColor = TerracottaRose,
+                                                            contentColor = MidnightNavy,
+                                                            modifier = Modifier.testTag("chat_unread_badge")
+                                                        ) {
+                                                            Text(
+                                                                text = if (unreadChatCount > 99) "99+" else unreadChatCount.toString(),
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Forum,
+                                                    contentDescription = if (unreadChatCount > 0) {
+                                                        "Anuncios y Líderes, $unreadChatCount sin leer"
+                                                    } else {
+                                                        "Anuncios y Líderes"
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
                                     MemberAvatar(
                                         name = profile.name.ifBlank { role.labelEs },
                                         photoBase64 = profile.photoBase64,
@@ -526,7 +701,7 @@ private fun EvangelismoShell(
                     },
                     bottomBar = {
                         val isImeVisible = WindowInsets.isImeVisible
-                        if (!useNavRail && !isDetailScreen && !isImeVisible) {
+                        if (!useNavRail && !hideChrome && !isImeVisible) {
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surface
                             ) {
@@ -557,7 +732,7 @@ private fun EvangelismoShell(
                             .padding(innerPadding)
                             .consumeWindowInsets(innerPadding)
                     ) {
-                        if (useNavRail && !isDetailScreen) {
+                        if (useNavRail && !hideChrome) {
                             NavigationRail(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 modifier = Modifier.fillMaxHeight()
@@ -699,6 +874,28 @@ private fun EvangelismoShell(
                                         onUpdateMemberProfile = viewModel::updateTeamMemberProfile,
                                         onUpdateSemillaPermission = viewModel::updateMemberSemillaPermission,
                                         onShowFeedback = viewModel::showFeedback
+                                    )
+                                }
+
+                                composable(Routes.CHAT) {
+                                    AnnouncementsChatScreen(
+                                        role = role,
+                                        currentUserId = currentUserId,
+                                        messagesState = announcementsState,
+                                        isSaving = isSaving,
+                                        lastReadAtBeforeOpenMillis = lastReadBeforeOpenChat,
+                                        showNotificationBanner = !hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                                        onRequestNotificationPermission = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        },
+                                        onBack = { navController.popBackStack() },
+                                        onSendMessage = { text, important, onSent ->
+                                            viewModel.sendAnnouncement(text, important, onSent)
+                                        },
+                                        onDeleteMessage = viewModel::deleteAnnouncement,
+                                        onDeleteMessagesBulk = viewModel::deleteAnnouncementsBulk
                                     )
                                 }
 

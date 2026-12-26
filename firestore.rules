@@ -121,6 +121,11 @@ service cloud.firestore {
       return isSuperAdmin() || (hasValidTeamUser() && currentUserRole() in ['leader', 'semilla_leader', 'member', 'super_admin']);
     }
 
+    // Acceso exclusivo al chat de anuncios: Super Admin, Administradores y Líderes de Semilla
+    function canAccessAnnouncements() {
+      return isSuperAdmin() || (hasValidTeamUser() && currentUserRole() in ['leader', 'semilla_leader', 'super_admin']);
+    }
+
     // =========================================================================
     // 2. VALIDADORES DE ESQUEMA
     // =========================================================================
@@ -148,8 +153,19 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
         && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
+        && (!('lastChatReadAtMillis' in data) || (data.lastChatReadAtMillis is int && data.lastChatReadAtMillis >= 0))
         && data.createdAt is timestamp && data.createdAt <= request.time
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.important is bool
+        && data.senderUid is string && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.senderRole in ['super_admin', 'leader', 'semilla_leader']
+        && data.createdAtMillis is int && data.createdAtMillis > 0
+        && data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidDecision(data) {
@@ -305,21 +321,22 @@ service cloud.firestore {
             && request.auth.uid == userId
             && incoming().role == 'super_admin'
             && incoming().active == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
-          // Líder/Admin gestiona rol, acceso, permiso de semilla y contacto de otros integrantes o propio contacto
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt'])) ||
+          // Líder/Admin gestiona rol, acceso, permiso de semilla y contacto de otros integrantes o propio contacto/lectura de chat
           (isActiveLeader()
             && existing().email.lower() != 'wilfredorb@gmail.com'
             && incoming().role in ['leader', 'semilla_leader', 'member']
             && (isSuperAdmin() || request.auth.uid != userId || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
-          // Integrante autorizado sincroniza su rol/permiso desde su invitación activa o edita su nombre/contacto
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt'])
+            && (request.auth.uid == userId || !incoming().diff(existing()).affectedKeys().hasAny(['lastChatReadAtMillis']))) ||
+          // Integrante autorizado sincroniza su rol/permiso desde su invitación activa o edita su nombre/contacto/lectura de chat
           (request.auth.uid == userId
             && hasActiveInvite()
             && incoming().role == inviteRole()
             && incoming().role in ['leader', 'semilla_leader', 'member']
             && incoming().active == true
             && incoming().get('canRegisterInSemilla', false) == get(inviteDocPath(authEmailLower())).data.get('canRegisterInSemilla', false)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId)
@@ -510,6 +527,33 @@ service cloud.firestore {
         && incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // 8. CHAT DE ANUNCIOS (LÍDERES DE SEMILLA Y ADMINISTRADORES): /announcements/{messageId}
+    // =========================================================================
+    // Exclusivo para Super Admin, Administradores y Líderes de Semilla. Solo Administradores pueden borrar mensajes.
+    match /announcements/{messageId} {
+      allow get, list: if canAccessAnnouncements();
+
+      allow create: if isValidId(messageId)
+        && canAccessAnnouncements()
+        && incoming().keys().hasAll([
+          'text', 'important', 'senderUid', 'senderName', 'senderRole', 'createdAtMillis', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'text', 'important', 'senderUid', 'senderName', 'senderRole', 'createdAtMillis', 'createdAt'
+        ])
+        && isValidAnnouncement(incoming())
+        && incoming().senderUid == request.auth.uid
+        && (
+          (isSuperAdmin() && incoming().senderRole == 'super_admin') ||
+          (!isSuperAdmin() && incoming().senderRole == currentUserRole())
+        );
+
+      allow update: if false;
+
+      allow delete: if isValidId(messageId) && isActiveLeader();
     }
   }
 }

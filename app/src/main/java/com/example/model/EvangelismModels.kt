@@ -115,6 +115,7 @@ data class UserProfile(
     val phone: String? = null,
     val whatsapp: String? = null,
     val photoBase64: String? = null,
+    val lastChatReadAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

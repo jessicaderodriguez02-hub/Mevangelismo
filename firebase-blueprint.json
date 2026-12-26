@@ -97,6 +97,10 @@
           "type": "string",
           "description": "Miniatura de foto de perfil codificada en Base64."
         },
+        "lastChatReadAtMillis": {
+          "type": "integer",
+          "description": "Marca de tiempo (epoch ms) de la última lectura del chat de anuncios."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -328,6 +332,44 @@
         }
       },
       "required": ["semillaLogo", "updatedByUid", "updatedAt"]
+    },
+    "AnnouncementMessage": {
+      "title": "AnnouncementMessage",
+      "description": "Mensaje o anuncio compartido en el chat exclusivo de Líderes de Semilla y Administradores.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Contenido del mensaje o anuncio (1 a 1000 caracteres)."
+        },
+        "important": {
+          "type": "boolean",
+          "description": "Indica si el mensaje está destacado como anuncio importante."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "UID del remitente autenticado."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Nombre visible del remitente."
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["super_admin", "leader", "semilla_leader"],
+          "description": "Rol del remitente al enviar el anuncio."
+        },
+        "createdAtMillis": {
+          "type": "integer",
+          "description": "Marca de tiempo (epoch ms) del mensaje para orden y conteo de no leídos."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha del servidor establecida por FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["text", "important", "senderUid", "senderName", "senderRole", "createdAtMillis", "createdAt"]
     }
   },
   "firestore": {
@@ -350,6 +392,10 @@
     "/app_settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppMapSettings" },
       "description": "Configuración global de la aplicación (estilo de logo del mapa de Semillas)."
+    },
+    "/announcements/{messageId}": {
+      "schema": { "$ref": "#/entities/AnnouncementMessage" },
+      "description": "Chat interno de anuncios exclusivo para Administradores, Super Administrador y Líderes de Semilla."
     }
   }
 }

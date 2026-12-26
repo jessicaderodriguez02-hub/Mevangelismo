@@ -1252,4 +1252,6 @@ class EvangelismRepository(
     }
 
     internal fun createSemillaRepository(): SemillaRepository = SemillaRepository(db, auth)
+
+    internal fun createAnnouncementRepository(): AnnouncementRepository = AnnouncementRepository(db, auth)
 }

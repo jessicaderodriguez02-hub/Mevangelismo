@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.EvangelismRepository
 import com.example.data.toFriendlySpanishError
 import com.example.model.AccessStatus
+import com.example.model.AnnouncementMessage
+import com.example.model.AnnouncementUnreadCounter
 import com.example.model.AssigneeFilterMode
 import com.example.model.AuthorizedEmail
 import com.example.model.Decision
@@ -78,6 +80,11 @@ class MinistryViewModel(
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _localChatReadAtMillis = MutableStateFlow(0L)
+    val localChatReadAtMillis: StateFlow<Long> = _localChatReadAtMillis.asStateFlow()
+
+    private val _isChatScreenVisible = MutableStateFlow(false)
 
     init {
         verifyAccessAndProfile()
@@ -359,6 +366,45 @@ class MinistryViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = SemillaLogoStyle.SEMILLA
+        )
+
+    /**
+     * Flujo en tiempo real de mensajes/anuncios (solo Super Admin, Administradores y Líderes de Semilla).
+     */
+    val announcementsState: StateFlow<UiState<SyncedCollection<AnnouncementMessage>>> =
+        activeProfileFlow.flatMapLatest { profile ->
+            if (profile != null && profile.active && profile.parsedRole != UserRole.MEMBER) {
+                flow { emitAll(getRepository().createAnnouncementRepository().observeAnnouncements(currentUserId)) }
+                    .toUiStateFlow("Error cargando anuncios")
+            } else {
+                flowOf(UiState.Success(SyncedCollection(emptyList())))
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UiState.Success(SyncedCollection(emptyList()))
+        )
+
+    val effectiveChatReadAtMillisState: StateFlow<Long> =
+        combine(activeProfileFlow, _localChatReadAtMillis) { profile, localMillis ->
+            maxOf(profile?.lastChatReadAtMillis ?: 0L, localMillis)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = 0L
+        )
+
+    val unreadChatCountState: StateFlow<Int> =
+        combine(announcementsState, effectiveChatReadAtMillisState, _isChatScreenVisible) { state, lastRead, isVisible ->
+            if (isVisible) 0
+            else {
+                val items = (state as? UiState.Success)?.data?.items.orEmpty()
+                AnnouncementUnreadCounter.countUnread(items, currentUserId, lastRead)
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = 0
         )
 
     val metricsState: StateFlow<MinistryMetrics> =
@@ -882,6 +928,90 @@ class MinistryViewModel(
             _isSaving.value = false
             result.onSuccess {
                 _feedbackMessage.value = "Logo del mapa actualizado: ${style.labelEs}"
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun seedLocalChatReadMillis(millis: Long) {
+        if (millis > _localChatReadAtMillis.value) {
+            _localChatReadAtMillis.value = millis
+        }
+    }
+
+    fun setChatScreenVisible(visible: Boolean) {
+        _isChatScreenVisible.value = visible
+    }
+
+    fun markChatAsRead(onPersisted: (Long) -> Unit = {}) {
+        val items = (announcementsState.value as? UiState.Success)?.data?.items.orEmpty()
+        val latestMillis = maxOf(
+            AnnouncementUnreadCounter.latestTimestampMillis(items),
+            System.currentTimeMillis()
+        )
+        if (latestMillis <= effectiveChatReadAtMillisState.value) return
+        _localChatReadAtMillis.value = latestMillis
+        onPersisted(latestMillis)
+        viewModelScope.launch {
+            getRepository().createAnnouncementRepository().markChatRead(currentUserId, latestMillis)
+        }
+    }
+
+    fun sendAnnouncement(
+        text: String,
+        important: Boolean,
+        onSent: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val activeProfile = liveProfileState.value
+                ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
+            val role = activeProfile?.parsedRole ?: UserRole.MEMBER
+            if (role == UserRole.MEMBER) {
+                _feedbackMessage.value = "Solo Líderes de Semilla y Administradores pueden escribir anuncios."
+                return@launch
+            }
+            _isSaving.value = true
+            val result = getRepository().createAnnouncementRepository().sendAnnouncement(
+                text = text,
+                important = important,
+                senderName = currentActorName(),
+                senderRole = role
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                val now = System.currentTimeMillis()
+                if (now > _localChatReadAtMillis.value) {
+                    _localChatReadAtMillis.value = now
+                }
+                onSent()
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun deleteAnnouncement(messageId: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().createAnnouncementRepository().deleteAnnouncement(messageId)
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "Mensaje eliminado"
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun deleteAnnouncementsBulk(messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().createAnnouncementRepository().deleteAnnouncementsBatch(messageIds)
+            _isSaving.value = false
+            result.onSuccess { count ->
+                _feedbackMessage.value = "Se eliminaron $count mensaje(s) del chat"
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
             }

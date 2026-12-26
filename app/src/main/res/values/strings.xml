@@ -14,4 +14,10 @@
     <string name="legal_privacy_title">Política de privacidad y uso</string>
     <string name="legal_deletion_title">Eliminación de datos</string>
     <string name="auth_legal_notice">Al continuar, aceptas los Términos y Condiciones y la Política de Privacidad y Uso.</string>
+    <string name="chat_title">Anuncios y Líderes</string>
+    <string name="chat_notification_channel_name">Anuncios de Líderes</string>
+    <string name="chat_notification_channel_desc">Avisos y contador de mensajes no leídos para Líderes de Semilla y Administradores.</string>
+    <string name="chat_notification_title_single">1 anuncio nuevo sin leer</string>
+    <string name="chat_notification_title_plural">%1$d anuncios sin leer</string>
+    <string name="chat_notification_fallback_body">Toca para abrir el chat de anuncios.</string>
 </resources>

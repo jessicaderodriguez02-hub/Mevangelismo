@@ -599,5 +599,130 @@ class ExampleRobolectricTest {
     assertEquals("ana.colab@gmail.com", toggledEmail)
     assertEquals(true, toggledAllowed)
   }
+
+  @Test
+  fun `announcement unread counter ignores own messages and counts newer foreign messages`() {
+    val messages = listOf(
+      com.example.model.AnnouncementMessage(
+        id = "m1",
+        text = "Antiguo",
+        senderUid = "other_1",
+        createdAtMillis = 1000L
+      ),
+      com.example.model.AnnouncementMessage(
+        id = "m2",
+        text = "Mío nuevo",
+        senderUid = "me",
+        createdAtMillis = 5000L
+      ),
+      com.example.model.AnnouncementMessage(
+        id = "m3",
+        text = "Nuevo 1",
+        senderUid = "other_1",
+        createdAtMillis = 6000L
+      ),
+      com.example.model.AnnouncementMessage(
+        id = "m4",
+        text = "Nuevo 2",
+        senderUid = "other_2",
+        createdAtMillis = 7000L
+      )
+    )
+
+    assertEquals(2, com.example.model.AnnouncementUnreadCounter.countUnread(messages, "me", 2000L))
+    assertEquals(0, com.example.model.AnnouncementUnreadCounter.countUnread(messages, "me", 7000L))
+    assertEquals(7000L, com.example.model.AnnouncementUnreadCounter.latestTimestampMillis(messages))
+  }
+
+  @Test
+  fun `announcements chat allows sending highlighted announcements and admin delete`() {
+    var sentText: String? = null
+    var sentImportant: Boolean? = null
+    var deletedId: String? = null
+
+    val sampleMessages = listOf(
+      com.example.model.AnnouncementMessage(
+        id = "msg_1",
+        text = "Reunión de líderes este viernes",
+        important = true,
+        senderUid = "other_uid",
+        senderName = "Carlos Admin",
+        senderRole = UserRole.LEADER.value,
+        createdAtMillis = System.currentTimeMillis() - 10_000L
+      )
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        com.example.ui.screens.AnnouncementsChatScreen(
+          role = UserRole.LEADER,
+          currentUserId = "admin_me",
+          messagesState = UiState.Success(SyncedCollection(sampleMessages)),
+          isSaving = false,
+          lastReadAtBeforeOpenMillis = System.currentTimeMillis() - 60_000L,
+          showNotificationBanner = false,
+          onRequestNotificationPermission = {},
+          onBack = {},
+          onSendMessage = { text, important, onSent ->
+            sentText = text
+            sentImportant = important
+            onSent()
+          },
+          onDeleteMessage = { deletedId = it },
+          onDeleteMessagesBulk = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("chat_unread_divider").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chat_toggle_announcement_chip").performClick()
+    composeTestRule.onNodeWithTag("chat_message_input").performTextInput("Oración 6 AM")
+    composeTestRule.onNodeWithTag("chat_send_button").performClick()
+    assertEquals("Oración 6 AM", sentText)
+    assertEquals(true, sentImportant)
+
+    composeTestRule.onNodeWithTag("delete_chat_message_msg_1").performClick()
+    composeTestRule.onNodeWithTag("delete_chat_message_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("confirm_delete_chat_message_button").performClick()
+    assertEquals("msg_1", deletedId)
+  }
+
+  @Test
+  fun `announcements chat hides delete controls for semilla leader`() {
+    val sampleMessages = listOf(
+      com.example.model.AnnouncementMessage(
+        id = "msg_2",
+        text = "Aviso importante",
+        important = false,
+        senderUid = "other_uid",
+        senderName = "Wilfredo RB",
+        senderRole = UserRole.SUPER_ADMIN.value,
+        createdAtMillis = System.currentTimeMillis()
+      )
+    )
+
+    composeTestRule.setContent {
+      RedEvangelismoTheme {
+        com.example.ui.screens.AnnouncementsChatScreen(
+          role = UserRole.SEMILLA_LEADER,
+          currentUserId = "leader_1",
+          messagesState = UiState.Success(SyncedCollection(sampleMessages)),
+          isSaving = false,
+          lastReadAtBeforeOpenMillis = 0L,
+          showNotificationBanner = true,
+          onRequestNotificationPermission = {},
+          onBack = {},
+          onSendMessage = { _, _, _ -> },
+          onDeleteMessage = {},
+          onDeleteMessagesBulk = {}
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("chat_notification_permission_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("delete_chat_message_msg_2").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("chat_cleanup_menu_button").assertDoesNotExist()
+  }
 }
+
 
