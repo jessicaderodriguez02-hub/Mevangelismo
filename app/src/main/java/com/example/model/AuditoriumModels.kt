@@ -32,6 +32,9 @@ enum class SeatStatus(
         shortLabelEs = "Visita"
     );
 
+    val supportsGuestName: Boolean
+        get() = this == FRIENDS || this == VISIT
+
     fun next(): SeatStatus = when (this) {
         AVAILABLE -> OCCUPIED
         OCCUPIED -> FRIENDS
@@ -69,7 +72,8 @@ data class NamedFriendSeat(
     val rowLabel: String,
     val seatNumber: Int,
     val side: AuditoriumSide,
-    val name: String
+    val name: String,
+    val status: SeatStatus = SeatStatus.FRIENDS
 )
 
 data class AuditoriumRow(
@@ -133,25 +137,38 @@ object AuditoriumConfig {
         return if (firstToken.length <= maxChars) firstToken else firstToken.take((maxChars - 1).coerceAtLeast(1)) + "."
     }
 
-    fun namedFriendsList(
+    fun namedGuestsList(
         statuses: Map<String, SeatStatus>,
-        seatNames: Map<String, String>
+        seatNames: Map<String, String>,
+        filterStatus: SeatStatus? = null
     ): List<NamedFriendSeat> {
         val result = mutableListOf<NamedFriendSeat>()
         val orderedRows = SIDE_A_ROWS.map { AuditoriumSide.A to it } + SIDE_B_ROWS.map { AuditoriumSide.B to it }
         for ((side, rowLabel) in orderedRows) {
             for (n in 1..SEATS_PER_ROW) {
                 val id = seatId(rowLabel, n)
-                if (statuses[id] == SeatStatus.FRIENDS) {
+                val status = statuses[id]
+                val matches = status != null && status.supportsGuestName && (filterStatus == null || status == filterStatus)
+                if (matches) {
                     val name = sanitizeFriendName(seatNames[id])
                     if (name != null) {
-                        result.add(NamedFriendSeat(id, rowLabel, n, side, name))
+                        result.add(NamedFriendSeat(id, rowLabel, n, side, name, status))
                     }
                 }
             }
         }
         return result
     }
+
+    fun namedFriendsList(
+        statuses: Map<String, SeatStatus>,
+        seatNames: Map<String, String>
+    ): List<NamedFriendSeat> = namedGuestsList(statuses, seatNames, SeatStatus.FRIENDS)
+
+    fun namedVisitsList(
+        statuses: Map<String, SeatStatus>,
+        seatNames: Map<String, String>
+    ): List<NamedFriendSeat> = namedGuestsList(statuses, seatNames, SeatStatus.VISIT)
 
     fun buildRows(
         side: AuditoriumSide,
@@ -169,7 +186,7 @@ object AuditoriumConfig {
             val seats = seatNumbers.map { number ->
                 val id = seatId(rowLabel, number)
                 val status = statuses[id] ?: SeatStatus.AVAILABLE
-                val cleanName = if (status == SeatStatus.FRIENDS) sanitizeFriendName(seatNames[id]) else null
+                val cleanName = if (status.supportsGuestName) sanitizeFriendName(seatNames[id]) else null
                 AuditoriumSeat(
                     id = id,
                     side = side,
@@ -267,7 +284,24 @@ object AuditoriumConfig {
         if (seatNames.isEmpty()) return emptyMap()
         val result = mutableMapOf<String, String>()
         seatNames.forEach { (id, raw) ->
-            if (statuses[id] == SeatStatus.FRIENDS) {
+            if (statuses[id]?.supportsGuestName == true) {
+                sanitizeFriendName(raw)?.let { result[id] = it }
+            }
+        }
+        return result
+    }
+
+    fun pruneNamesOnStatusChange(
+        previousStatuses: Map<String, SeatStatus>,
+        nextStatuses: Map<String, SeatStatus>,
+        seatNames: Map<String, String>
+    ): Map<String, String> {
+        if (seatNames.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        seatNames.forEach { (id, raw) ->
+            val prev = previousStatuses[id] ?: SeatStatus.AVAILABLE
+            val next = nextStatuses[id] ?: SeatStatus.AVAILABLE
+            if (next.supportsGuestName && prev == next) {
                 sanitizeFriendName(raw)?.let { result[id] = it }
             }
         }
@@ -323,7 +357,7 @@ object AuditoriumConfig {
                 val nameKeys = namesObj.keys()
                 while (nameKeys.hasNext()) {
                     val key = nameKeys.next()
-                    if (key in validIds && statuses[key] == SeatStatus.FRIENDS) {
+                    if (key in validIds && statuses[key]?.supportsGuestName == true) {
                         sanitizeFriendName(namesObj.optString(key))?.let { names[key] = it }
                     }
                 }

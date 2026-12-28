@@ -232,7 +232,8 @@ class AuditoriumSeatsTest {
             ),
             churchName = "CAPES JUDA",
             seatNames = mapOf(
-                "A1_1" to "María López"
+                "A1_1" to "María López",
+                "A15_1" to "Carlos Mendoza"
             )
         )
         assertEquals(Intent.ACTION_SEND, shareIntent.action)
@@ -251,6 +252,8 @@ class AuditoriumSeatsTest {
         assertTrue(shareBody.contains("Visitas: 1"))
         assertTrue(shareBody.contains("Amigos identificados (1):"))
         assertTrue(shareBody.contains("A1-1: María López"))
+        assertTrue(shareBody.contains("Visitas identificadas (1):"))
+        assertTrue(shareBody.contains("A15-1: Carlos Mendoza"))
         dummyPdf.delete()
 
         // Open custom Reset confirmation modal and confirm reset
@@ -404,27 +407,39 @@ class AuditoriumSeatsTest {
                     seatNames = names,
                     canEdit = true,
                     onCycleSeat = { id ->
-                        statuses = AuditoriumConfig.cycleSeat(statuses, id)
-                        names = AuditoriumConfig.pruneNames(statuses, names)
+                        val previous = statuses
+                        statuses = AuditoriumConfig.cycleSeat(previous, id)
+                        names = AuditoriumConfig.pruneNamesOnStatusChange(previous, statuses, names)
                     },
                     onSetSeatStatus = { id, status, friendName ->
+                        val prevStatus = statuses[id] ?: SeatStatus.AVAILABLE
                         statuses = AuditoriumConfig.setSeatStatus(statuses, id, status)
                         val updated = names.toMutableMap()
-                        val clean = AuditoriumConfig.sanitizeFriendName(friendName)
-                        if (status == SeatStatus.FRIENDS && clean != null) {
-                            updated[id] = clean
-                        } else if (status != SeatStatus.FRIENDS || friendName != null) {
+                        if (status.supportsGuestName) {
+                            if (friendName != null) {
+                                val clean = AuditoriumConfig.sanitizeFriendName(friendName)
+                                if (clean != null) {
+                                    updated[id] = clean
+                                } else {
+                                    updated.remove(id)
+                                }
+                            } else if (prevStatus != status) {
+                                updated.remove(id)
+                            }
+                        } else {
                             updated.remove(id)
                         }
                         names = AuditoriumConfig.pruneNames(statuses, updated)
                     },
                     onSetRowStatus = { row, status ->
-                        statuses = AuditoriumConfig.setRowStatus(statuses, row, status)
-                        names = AuditoriumConfig.pruneNames(statuses, names)
+                        val previous = statuses
+                        statuses = AuditoriumConfig.setRowStatus(previous, row, status)
+                        names = AuditoriumConfig.pruneNamesOnStatusChange(previous, statuses, names)
                     },
                     onCycleRow = { row ->
-                        statuses = AuditoriumConfig.cycleRowStatus(statuses, row)
-                        names = AuditoriumConfig.pruneNames(statuses, names)
+                        val previous = statuses
+                        statuses = AuditoriumConfig.cycleRowStatus(previous, row)
+                        names = AuditoriumConfig.pruneNamesOnStatusChange(previous, statuses, names)
                     },
                     onResetAll = {
                         statuses = emptyMap()
@@ -435,7 +450,7 @@ class AuditoriumSeatsTest {
             }
         }
 
-        // Long-press seat A2_5 -> opens picker with all 4 color options -> choose Visita (Morado)
+        // Long-press seat A2_5 -> choose Visita (Morado) -> purple name editor appears inline
         composeTestRule.onNodeWithTag("auditorium_seat_A2_5")
             .performScrollTo()
             .performTouchInput { longClick() }
@@ -444,9 +459,38 @@ class AuditoriumSeatsTest {
         composeTestRule.onNodeWithTag("seat_action_occupied").assertIsDisplayed()
         composeTestRule.onNodeWithTag("seat_action_friends").assertIsDisplayed()
         composeTestRule.onNodeWithTag("seat_action_visit").performClick()
+        composeTestRule.onNodeWithTag("seat_visit_name_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("seat_visit_name_input").performTextInput("Carlos Mendoza")
+        composeTestRule.onNodeWithTag("seat_visit_name_save_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_seat_action_dialog").assertDoesNotExist()
 
         composeTestRule.onNode(
             hasText("1") and hasAnyAncestor(hasTestTag("auditorium_count_visits")),
+            useUnmergedTree = true
+        ).assertExists()
+        composeTestRule.onNodeWithTag("auditorium_named_visits_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("visit_seat_chip_A2_5").assertIsDisplayed()
+        composeTestRule.onNodeWithText("A2-5 · Carlos Mendoza").assertExists()
+
+        // Short tap on named purple Visita chair asks for confirmation and warns name will be deleted
+        composeTestRule.onNodeWithTag("auditorium_seat_A2_5").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_confirm_clear_friend_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Visita actual: Carlos Mendoza").assertExists()
+        composeTestRule.onNodeWithTag("auditorium_cancel_clear_friend_button").performClick()
+        composeTestRule.onNodeWithTag("auditorium_confirm_clear_friend_dialog").assertDoesNotExist()
+        composeTestRule.onNode(
+            hasText("1") and hasAnyAncestor(hasTestTag("auditorium_count_visits")),
+            useUnmergedTree = true
+        ).assertExists()
+        composeTestRule.onNodeWithTag("auditorium_named_visits_card").performScrollTo().assertIsDisplayed()
+
+        // Confirm clears the visit name and cycles VISIT -> AVAILABLE
+        composeTestRule.onNodeWithTag("auditorium_seat_A2_5").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_confirm_clear_friend_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auditorium_confirm_clear_friend_button").performClick()
+        composeTestRule.onNodeWithTag("auditorium_named_visits_card").assertDoesNotExist()
+        composeTestRule.onNode(
+            hasText("270") and hasAnyAncestor(hasTestTag("auditorium_count_available")),
             useUnmergedTree = true
         ).assertExists()
 
@@ -538,37 +582,51 @@ class AuditoriumSeatsTest {
 
         val statuses = mapOf(
             "A2_5" to SeatStatus.FRIENDS,
+            "A4_2" to SeatStatus.VISIT,
             "B1_2" to SeatStatus.OCCUPIED
         )
         val rawNames = mapOf(
             "A2_5" to "  María   López  ",
+            "A4_2" to "  Carlos   Mendoza ",
             "B1_2" to "Should Be Pruned"
         )
         val json = AuditoriumConfig.serializeStateToJson(statuses, rawNames)
         val restored = AuditoriumConfig.deserializeStateFromJson(json)
         assertEquals(statuses, restored.seatStatuses)
-        assertEquals(mapOf("A2_5" to "María López"), restored.seatNames)
+        assertEquals(mapOf("A2_5" to "María López", "A4_2" to "Carlos Mendoza"), restored.seatNames)
+        assertEquals(1, AuditoriumConfig.namedFriendsList(restored.seatStatuses, restored.seatNames).size)
+        assertEquals(1, AuditoriumConfig.namedVisitsList(restored.seatStatuses, restored.seatNames).size)
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store1 = AuditoriumSeatStore(context)
         store1.resetAll()
         store1.setSeatStatus("A3_4", SeatStatus.FRIENDS, "Sofía Torres")
+        store1.setGuestName("A5_2", SeatStatus.VISIT, "Luis Vargas")
         store1.setSeatStatus("B2_1", SeatStatus.FRIENDS, "Pedro Gómez")
         store1.cycleSeat("B2_1") // FRIENDS -> VISIT clears name
+        store1.setSeatStatus("B4_6", SeatStatus.VISIT, "Elena Cruz")
+        store1.cycleSeat("B4_6") // VISIT -> AVAILABLE clears name
 
         val store2 = AuditoriumSeatStore(context)
-        assertEquals(mapOf("A3_4" to "Sofía Torres"), store2.seatNames.value)
+        assertEquals(mapOf("A3_4" to "Sofía Torres", "A5_2" to "Luis Vargas"), store2.seatNames.value)
         assertEquals(SeatStatus.VISIT, store2.seatStatuses.value["B2_1"])
+        assertEquals(null, store2.seatStatuses.value["B4_6"])
         store2.resetAll()
     }
 
     @Test
-    fun `read only user can inspect named friend chip and chair without edit controls`() {
+    fun `read only user can inspect named friend and visit chips and chairs without edit controls`() {
         composeTestRule.setContent {
             RedEvangelismoTheme {
                 AuditoriumSeatsScreen(
-                    seatStatuses = mapOf("A2_5" to SeatStatus.FRIENDS),
-                    seatNames = mapOf("A2_5" to "María López"),
+                    seatStatuses = mapOf(
+                        "A2_5" to SeatStatus.FRIENDS,
+                        "B3_4" to SeatStatus.VISIT
+                    ),
+                    seatNames = mapOf(
+                        "A2_5" to "María López",
+                        "B3_4" to "Carlos Mendoza"
+                    ),
                     canEdit = false,
                     onCycleSeat = {},
                     onSetSeatStatus = { _, _, _ -> },
@@ -588,10 +646,24 @@ class AuditoriumSeatsTest {
         composeTestRule.onNodeWithTag("seat_friend_name_input").assertDoesNotExist()
         composeTestRule.onNode(hasText("Cerrar")).performClick()
 
-        // Tapping the green seat directly also opens read-only info dialog
+        // Named visits list is visible and tapping chip opens read-only info dialog
+        composeTestRule.onNodeWithTag("auditorium_named_visits_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("visit_seat_chip_B3_4").performClick()
+        composeTestRule.onNodeWithTag("auditorium_seat_info_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Visita (Morado)").assertExists()
+        composeTestRule.onNodeWithText("Carlos Mendoza").assertExists()
+        composeTestRule.onNodeWithTag("seat_visit_name_input").assertDoesNotExist()
+        composeTestRule.onNode(hasText("Cerrar")).performClick()
+
+        // Tapping the green and purple seats directly also opens read-only info dialog
         composeTestRule.onNodeWithTag("auditorium_seat_A2_5").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("auditorium_seat_info_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithText("María López").assertExists()
+        composeTestRule.onNode(hasText("Cerrar")).performClick()
+
+        composeTestRule.onNodeWithTag("auditorium_seat_B3_4").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_seat_info_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Carlos Mendoza").assertExists()
     }
 
     @Test

@@ -174,6 +174,7 @@ fun AuditoriumSeatsScreen(
     val sideARows = remember(seatStatuses, seatNames) { AuditoriumConfig.buildRows(AuditoriumSide.A, seatStatuses, seatNames) }
     val sideBRows = remember(seatStatuses, seatNames) { AuditoriumConfig.buildRows(AuditoriumSide.B, seatStatuses, seatNames) }
     val namedFriends = remember(seatStatuses, seatNames) { AuditoriumConfig.namedFriendsList(seatStatuses, seatNames) }
+    val namedVisits = remember(seatStatuses, seatNames) { AuditoriumConfig.namedVisitsList(seatStatuses, seatNames) }
 
     var zoomFactor by remember { mutableFloatStateOf(1f) }
     var selectedSeatForAction by remember { mutableStateOf<AuditoriumSeat?>(null) }
@@ -186,13 +187,13 @@ fun AuditoriumSeatsScreen(
 
     val handleSeatShortTap: (AuditoriumSeat) -> Unit = { seat ->
         if (canEdit) {
-            val hasAssignedFriendName = seat.status == SeatStatus.FRIENDS && !seat.friendName.isNullOrBlank()
-            if (hasAssignedFriendName) {
+            val hasAssignedGuestName = seat.status.supportsGuestName && !seat.friendName.isNullOrBlank()
+            if (hasAssignedGuestName) {
                 seatPendingStatusChange = seat
             } else {
                 onCycleSeat(seat.id)
             }
-        } else if (seat.status == SeatStatus.FRIENDS && !seat.friendName.isNullOrBlank()) {
+        } else if (seat.status.supportsGuestName && !seat.friendName.isNullOrBlank()) {
             selectedSeatForInfo = seat
         }
     }
@@ -693,7 +694,7 @@ fun AuditoriumSeatsScreen(
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             rowA.seats.forEach { seat ->
-                                                val hasReadOnlyInfo = !canEdit && seat.status == SeatStatus.FRIENDS && !seat.friendName.isNullOrBlank()
+                                                val hasReadOnlyInfo = !canEdit && seat.status.supportsGuestName && !seat.friendName.isNullOrBlank()
                                                 AuditoriumArmchair(
                                                     seat = seat,
                                                     seatWidth = seatWidth,
@@ -752,7 +753,7 @@ fun AuditoriumSeatsScreen(
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             rowB.seats.forEach { seat ->
-                                                val hasReadOnlyInfo = !canEdit && seat.status == SeatStatus.FRIENDS && !seat.friendName.isNullOrBlank()
+                                                val hasReadOnlyInfo = !canEdit && seat.status.supportsGuestName && !seat.friendName.isNullOrBlank()
                                                 AuditoriumArmchair(
                                                     seat = seat,
                                                     seatWidth = seatWidth,
@@ -792,24 +793,45 @@ fun AuditoriumSeatsScreen(
                 }
             }
 
+            val openGuestSeat: (NamedFriendSeat) -> Unit = { entry ->
+                val seat = AuditoriumSeat(
+                    id = entry.seatId,
+                    side = entry.side,
+                    rowLabel = entry.rowLabel,
+                    seatNumber = entry.seatNumber,
+                    status = entry.status,
+                    friendName = entry.name
+                )
+                if (canEdit) {
+                    selectedSeatForAction = seat
+                } else {
+                    selectedSeatForInfo = seat
+                }
+            }
             if (namedFriends.isNotEmpty()) {
-                NamedFriendsSummaryCard(
-                    friends = namedFriends,
-                    onFriendClick = { entry ->
-                        val seat = AuditoriumSeat(
-                            id = entry.seatId,
-                            side = entry.side,
-                            rowLabel = entry.rowLabel,
-                            seatNumber = entry.seatNumber,
-                            status = SeatStatus.FRIENDS,
-                            friendName = entry.name
-                        )
-                        if (canEdit) {
-                            selectedSeatForAction = seat
-                        } else {
-                            selectedSeatForInfo = seat
-                        }
-                    }
+                NamedGuestsSummaryCard(
+                    title = "Amigos identificados (${namedFriends.size})",
+                    guests = namedFriends,
+                    cardTag = "auditorium_named_friends_card",
+                    chipTagPrefix = "friend_seat_chip_",
+                    containerColor = Color(0xFF0A2417),
+                    chipColor = SeatFriendsBody.copy(alpha = 0.8f),
+                    borderColor = SeatFriendsBorder,
+                    accentIconColor = Color(0xFF86EFAC),
+                    onGuestClick = openGuestSeat
+                )
+            }
+            if (namedVisits.isNotEmpty()) {
+                NamedGuestsSummaryCard(
+                    title = "Visitas identificadas (${namedVisits.size})",
+                    guests = namedVisits,
+                    cardTag = "auditorium_named_visits_card",
+                    chipTagPrefix = "visit_seat_chip_",
+                    containerColor = Color(0xFF1F113B),
+                    chipColor = SeatVisitBody.copy(alpha = 0.82f),
+                    borderColor = SeatVisitBorder,
+                    accentIconColor = Color(0xFFD8B4FE),
+                    onGuestClick = openGuestSeat
                 )
             }
 
@@ -874,9 +896,14 @@ fun AuditoriumSeatsScreen(
         }
     }
 
-    // Read-only friend name info dialog (for viewers tapping a named green chair)
+    // Read-only guest name info dialog (for viewers tapping a named green/purple chair)
     selectedSeatForInfo?.let { seat ->
         val sideLabel = if (seat.rowLabel.startsWith("A")) AuditoriumSide.A.labelEs else AuditoriumSide.B.labelEs
+        val isVisit = seat.status == SeatStatus.VISIT
+        val cardFill = if (isVisit) SeatVisitBody.copy(alpha = 0.45f) else SeatFriendsBody.copy(alpha = 0.45f)
+        val cardBorder = if (isVisit) SeatVisitBorder.copy(alpha = 0.65f) else SeatFriendsBorder.copy(alpha = 0.65f)
+        val accentTint = if (isVisit) Color(0xFFD8B4FE) else Color(0xFF86EFAC)
+        val badgeText = if (isVisit) "Visita (Morado)" else "Amigos (Verde)"
         AlertDialog(
             onDismissRequest = { selectedSeatForInfo = null },
             containerColor = Color(0xFF0E1A35),
@@ -887,9 +914,9 @@ fun AuditoriumSeatsScreen(
             },
             text = {
                 Surface(
-                    color = SeatFriendsBody.copy(alpha = 0.45f),
+                    color = cardFill,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, SeatFriendsBorder.copy(alpha = 0.65f)),
+                    border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -900,14 +927,14 @@ fun AuditoriumSeatsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Person,
                             contentDescription = null,
-                            tint = Color(0xFF86EFAC),
+                            tint = accentTint,
                             modifier = Modifier.size(22.dp)
                         )
                         Column {
                             Text(
-                                text = "Amigos (Verde)",
+                                text = badgeText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF86EFAC)
+                                color = accentTint
                             )
                             Text(
                                 text = seat.friendName.orEmpty(),
@@ -928,10 +955,18 @@ fun AuditoriumSeatsScreen(
         )
     }
 
-    // Confirmation dialog before short-tapping a named green FRIENDS seat to another state
+    // Confirmation dialog before short-tapping a named FRIENDS or VISIT seat to another state
     if (canEdit) seatPendingStatusChange?.let { seat ->
         val nextStatus = seat.status.next()
         val guestName = seat.friendName.orEmpty()
+        val isVisit = seat.status == SeatStatus.VISIT
+        val currentColorName = if (isVisit) "morado" else "verde"
+        val warningHeading = if (isVisit) {
+            "Advertencia: se borrará el nombre de la visita"
+        } else {
+            "Advertencia: se borrará el nombre del invitado"
+        }
+        val guestLineLabel = if (isVisit) "Visita actual" else "Invitado actual"
         AlertDialog(
             onDismissRequest = { seatPendingStatusChange = null },
             containerColor = Color(0xFF0E1A35),
@@ -951,7 +986,7 @@ fun AuditoriumSeatsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Esta silla está en verde (${seat.status.labelEs}) y cambiará a ${nextStatus.labelEs}.",
+                        text = "Esta silla está en $currentColorName (${seat.status.labelEs}) y cambiará a ${nextStatus.labelEs}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFE2E8F0)
                     )
@@ -966,13 +1001,13 @@ fun AuditoriumSeatsScreen(
                             modifier = Modifier.padding(12.dp)
                         ) {
                             Text(
-                                text = "Advertencia: se borrará el nombre del invitado",
+                                text = warningHeading,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFFDE68A)
                             )
                             Text(
-                                text = "Invitado actual: $guestName",
+                                text = "$guestLineLabel: $guestName",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White
                             )
@@ -1015,11 +1050,11 @@ fun AuditoriumSeatsScreen(
     if (canEdit) selectedSeatForAction?.let { seat ->
         val currentStatus = seatStatuses[seat.id] ?: SeatStatus.AVAILABLE
         val sideLabel = if (seat.rowLabel.startsWith("A")) AuditoriumSide.A.labelEs else AuditoriumSide.B.labelEs
-        var friendNameDraft by remember(seat.id, seatNames[seat.id]) {
+        var guestNameDraft by remember(seat.id, seatNames[seat.id]) {
             mutableStateOf(seatNames[seat.id].orEmpty())
         }
-        var showFriendNameEditor by remember(seat.id, currentStatus) {
-            mutableStateOf(currentStatus == SeatStatus.FRIENDS)
+        var activeNameEditorStatus by remember(seat.id, currentStatus) {
+            mutableStateOf(currentStatus.takeIf { it.supportsGuestName })
         }
         AlertDialog(
             onDismissRequest = { selectedSeatForAction = null },
@@ -1075,93 +1110,34 @@ fun AuditoriumSeatsScreen(
                         selected = currentStatus == SeatStatus.FRIENDS,
                         swatchColor = SeatFriendsBack,
                         onClick = {
-                            if (!showFriendNameEditor) {
-                                showFriendNameEditor = true
+                            if (activeNameEditorStatus != SeatStatus.FRIENDS) {
+                                activeNameEditorStatus = SeatStatus.FRIENDS
                             } else {
-                                onSetSeatStatus(seat.id, SeatStatus.FRIENDS, friendNameDraft)
+                                onSetSeatStatus(seat.id, SeatStatus.FRIENDS, guestNameDraft)
                                 selectedSeatForAction = null
                             }
                         }
                     )
-                    if (showFriendNameEditor) {
-                        Surface(
-                            color = Color(0xFF0A2E1C),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, SeatFriendsBorder.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(10.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = friendNameDraft,
-                                    onValueChange = { value ->
-                                        if (value.length <= AuditoriumConfig.MAX_FRIEND_NAME_LENGTH) {
-                                            friendNameDraft = value
-                                        }
-                                    },
-                                    label = { Text("Nombre del amigo (opcional)") },
-                                    placeholder = { Text("Ej. María López") },
-                                    singleLine = true,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Person,
-                                            contentDescription = null,
-                                            tint = Color(0xFF86EFAC)
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (friendNameDraft.isNotEmpty()) {
-                                            IconButton(onClick = { friendNameDraft = "" }) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Limpiar nombre",
-                                                    tint = Color(0xFF86EFAC)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedBorderColor = SeatFriendsBorder,
-                                        unfocusedBorderColor = SeatFriendsBorder.copy(alpha = 0.55f),
-                                        focusedLabelColor = Color(0xFF86EFAC),
-                                        unfocusedLabelColor = Color(0xFFBBF7D0),
-                                        focusedPlaceholderColor = Color(0xFF86EFAC).copy(alpha = 0.6f),
-                                        unfocusedPlaceholderColor = Color(0xFF86EFAC).copy(alpha = 0.5f),
-                                        cursorColor = SeatFriendsBorder
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("seat_friend_name_input")
-                                )
-                                Button(
-                                    onClick = {
-                                        onSetSeatStatus(seat.id, SeatStatus.FRIENDS, friendNameDraft)
-                                        selectedSeatForAction = null
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = SeatFriendsBack,
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("seat_friend_name_save_button")
-                                ) {
-                                    Text(
-                                        text = if (friendNameDraft.trim().isNotEmpty()) {
-                                            "Guardar como Amigos"
-                                        } else {
-                                            "Marcar verde sin nombre"
-                                        }
-                                    )
-                                }
+                    if (activeNameEditorStatus == SeatStatus.FRIENDS) {
+                        GuestNameEditorCard(
+                            nameDraft = guestNameDraft,
+                            onNameChange = { guestNameDraft = it },
+                            label = "Nombre del amigo (opcional)",
+                            placeholder = "Ej. María López",
+                            saveTextWithName = "Guardar como Amigos",
+                            saveTextWithoutName = "Marcar verde sin nombre",
+                            containerColor = Color(0xFF0A2E1C),
+                            accentBorder = SeatFriendsBorder,
+                            accentLight = Color(0xFF86EFAC),
+                            accentMuted = Color(0xFFBBF7D0),
+                            buttonColor = SeatFriendsBack,
+                            inputTag = "seat_friend_name_input",
+                            saveButtonTag = "seat_friend_name_save_button",
+                            onSave = {
+                                onSetSeatStatus(seat.id, SeatStatus.FRIENDS, guestNameDraft)
+                                selectedSeatForAction = null
                             }
-                        }
+                        )
                     }
                     RowActionChoiceButton(
                         label = "Visita (Morado)",
@@ -1172,10 +1148,35 @@ fun AuditoriumSeatsScreen(
                         selected = currentStatus == SeatStatus.VISIT,
                         swatchColor = SeatVisitBack,
                         onClick = {
-                            onSetSeatStatus(seat.id, SeatStatus.VISIT, null)
-                            selectedSeatForAction = null
+                            if (activeNameEditorStatus != SeatStatus.VISIT) {
+                                activeNameEditorStatus = SeatStatus.VISIT
+                            } else {
+                                onSetSeatStatus(seat.id, SeatStatus.VISIT, guestNameDraft)
+                                selectedSeatForAction = null
+                            }
                         }
                     )
+                    if (activeNameEditorStatus == SeatStatus.VISIT) {
+                        GuestNameEditorCard(
+                            nameDraft = guestNameDraft,
+                            onNameChange = { guestNameDraft = it },
+                            label = "Nombre de la visita (opcional)",
+                            placeholder = "Ej. Carlos Mendoza",
+                            saveTextWithName = "Guardar como Visita",
+                            saveTextWithoutName = "Marcar morado sin nombre",
+                            containerColor = Color(0xFF231144),
+                            accentBorder = SeatVisitBorder,
+                            accentLight = Color(0xFFD8B4FE),
+                            accentMuted = Color(0xFFE9D5FF),
+                            buttonColor = SeatVisitBack,
+                            inputTag = "seat_visit_name_input",
+                            saveButtonTag = "seat_visit_name_save_button",
+                            onSave = {
+                                onSetSeatStatus(seat.id, SeatStatus.VISIT, guestNameDraft)
+                                selectedSeatForAction = null
+                            }
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1541,8 +1542,8 @@ private fun AuditoriumArmchair(
         SeatStatus.FRIENDS -> QuadColors(SeatFriendsBack, SeatFriendsBody, SeatFriendsBorder, Color.White)
         SeatStatus.VISIT -> QuadColors(SeatVisitBack, SeatVisitBody, SeatVisitBorder, Color.White)
     }
-    val hasFriendName = seat.status == SeatStatus.FRIENDS && !seat.friendName.isNullOrBlank()
-    val showInlineName = hasFriendName && seatWidth >= 28.dp
+    val hasGuestName = seat.status.supportsGuestName && !seat.friendName.isNullOrBlank()
+    val showInlineName = hasGuestName && seatWidth >= 28.dp
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1553,13 +1554,13 @@ private fun AuditoriumArmchair(
                 enabled = enabled,
                 role = Role.Button,
                 onClickLabel = "Cambiar estado de silla ${seat.rowLabel}-${seat.seatNumber}",
-                onLongClickLabel = "Elegir color o nombre de amigo para silla ${seat.rowLabel}-${seat.seatNumber}",
+                onLongClickLabel = "Elegir color o nombre para silla ${seat.rowLabel}-${seat.seatNumber}",
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .semantics {
-                contentDescription = if (hasFriendName) {
-                    "Silla ${seat.rowLabel}-${seat.seatNumber}, Amigos: ${seat.friendName}"
+                contentDescription = if (hasGuestName) {
+                    "Silla ${seat.rowLabel}-${seat.seatNumber}, ${seat.status.labelEs}: ${seat.friendName}"
                 } else {
                     "Silla ${seat.rowLabel}-${seat.seatNumber}, ${seat.status.labelEs}"
                 }
@@ -1615,8 +1616,8 @@ private fun AuditoriumArmchair(
             )
         }
 
-        if (hasFriendName && !showInlineName) {
-            // Subtle indicator dot when unzoomed on narrow screens so named friends stand out
+        if (hasGuestName && !showInlineName) {
+            // Subtle indicator dot when unzoomed on narrow screens so named friends/visits stand out
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1624,7 +1625,7 @@ private fun AuditoriumArmchair(
                     .size(5.dp)
                     .clip(CircleShape)
                     .background(Color.White)
-                    .border(0.6.dp, SeatFriendsBody, CircleShape)
+                    .border(0.6.dp, bodyColor, CircleShape)
             )
         }
 
@@ -1660,19 +1661,120 @@ private fun AuditoriumArmchair(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NamedFriendsSummaryCard(
-    friends: List<NamedFriendSeat>,
-    onFriendClick: (NamedFriendSeat) -> Unit
+private fun GuestNameEditorCard(
+    nameDraft: String,
+    onNameChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    saveTextWithName: String,
+    saveTextWithoutName: String,
+    containerColor: Color,
+    accentBorder: Color,
+    accentLight: Color,
+    accentMuted: Color,
+    buttonColor: Color,
+    inputTag: String,
+    saveButtonTag: String,
+    onSave: () -> Unit
 ) {
     Surface(
-        color = Color(0xFF0A2417),
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accentBorder.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(10.dp)
+        ) {
+            OutlinedTextField(
+                value = nameDraft,
+                onValueChange = { value ->
+                    if (value.length <= AuditoriumConfig.MAX_FRIEND_NAME_LENGTH) {
+                        onNameChange(value)
+                    }
+                },
+                label = { Text(label) },
+                placeholder = { Text(placeholder) },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = accentLight
+                    )
+                },
+                trailingIcon = {
+                    if (nameDraft.isNotEmpty()) {
+                        IconButton(onClick = { onNameChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Limpiar nombre",
+                                tint = accentLight
+                            )
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = accentBorder,
+                    unfocusedBorderColor = accentBorder.copy(alpha = 0.55f),
+                    focusedLabelColor = accentLight,
+                    unfocusedLabelColor = accentMuted,
+                    focusedPlaceholderColor = accentLight.copy(alpha = 0.6f),
+                    unfocusedPlaceholderColor = accentLight.copy(alpha = 0.5f),
+                    cursorColor = accentBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(inputTag)
+            )
+            Button(
+                onClick = onSave,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = buttonColor,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(saveButtonTag)
+            ) {
+                Text(
+                    text = if (nameDraft.trim().isNotEmpty()) {
+                        saveTextWithName
+                    } else {
+                        saveTextWithoutName
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NamedGuestsSummaryCard(
+    title: String,
+    guests: List<NamedFriendSeat>,
+    cardTag: String,
+    chipTagPrefix: String,
+    containerColor: Color,
+    chipColor: Color,
+    borderColor: Color,
+    accentIconColor: Color,
+    onGuestClick: (NamedFriendSeat) -> Unit
+) {
+    Surface(
+        color = containerColor,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, SeatFriendsBorder.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("auditorium_named_friends_card")
+            .testTag(cardTag)
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1685,11 +1787,11 @@ private fun NamedFriendsSummaryCard(
                 Icon(
                     imageVector = Icons.Rounded.Person,
                     contentDescription = null,
-                    tint = Color(0xFF86EFAC),
+                    tint = accentIconColor,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Amigos identificados (${friends.size})",
+                    text = title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
@@ -1700,19 +1802,19 @@ private fun NamedFriendsSummaryCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                friends.forEach { friend ->
+                guests.forEach { guest ->
                     Surface(
-                        color = SeatFriendsBody.copy(alpha = 0.8f),
+                        color = chipColor,
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, SeatFriendsBorder.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.65f)),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = { onFriendClick(friend) })
-                            .testTag("friend_seat_chip_${friend.seatId}")
+                            .clickable(onClick = { onGuestClick(guest) })
+                            .testTag("$chipTagPrefix${guest.seatId}")
                     ) {
                         Text(
-                            text = "${friend.rowLabel}-${friend.seatNumber} · ${friend.name}",
+                            text = "${guest.rowLabel}-${guest.seatNumber} · ${guest.name}",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,

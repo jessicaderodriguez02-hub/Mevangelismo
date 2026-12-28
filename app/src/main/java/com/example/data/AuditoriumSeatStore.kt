@@ -23,9 +23,10 @@ class AuditoriumSeatStore(context: Context) {
     val seatNames: StateFlow<Map<String, String>> = _seatNames.asStateFlow()
 
     fun setSeatStatus(seatId: String, status: SeatStatus, friendName: String? = null) {
+        val prevStatus = _seatStatuses.value[seatId] ?: SeatStatus.AVAILABLE
         val nextStatuses = AuditoriumConfig.setSeatStatus(_seatStatuses.value, seatId, status)
         val nextNames = _seatNames.value.toMutableMap()
-        if (status == SeatStatus.FRIENDS) {
+        if (status.supportsGuestName) {
             if (friendName != null) {
                 val clean = AuditoriumConfig.sanitizeFriendName(friendName)
                 if (clean != null) {
@@ -33,6 +34,8 @@ class AuditoriumSeatStore(context: Context) {
                 } else {
                     nextNames.remove(seatId)
                 }
+            } else if (prevStatus != status) {
+                nextNames.remove(seatId)
             }
         } else {
             nextNames.remove(seatId)
@@ -44,21 +47,28 @@ class AuditoriumSeatStore(context: Context) {
         setSeatStatus(seatId, SeatStatus.FRIENDS, friendName)
     }
 
+    fun setGuestName(seatId: String, status: SeatStatus, guestName: String?) {
+        setSeatStatus(seatId, status, guestName)
+    }
+
     fun cycleSeat(seatId: String) {
-        val nextStatuses = AuditoriumConfig.cycleSeat(_seatStatuses.value, seatId)
-        val nextNames = AuditoriumConfig.pruneNames(nextStatuses, _seatNames.value)
+        val previous = _seatStatuses.value
+        val nextStatuses = AuditoriumConfig.cycleSeat(previous, seatId)
+        val nextNames = AuditoriumConfig.pruneNamesOnStatusChange(previous, nextStatuses, _seatNames.value)
         updateAndPersist(nextStatuses, nextNames)
     }
 
     fun setRowStatus(rowLabel: String, status: SeatStatus) {
-        val nextStatuses = AuditoriumConfig.setRowStatus(_seatStatuses.value, rowLabel, status)
-        val nextNames = AuditoriumConfig.pruneNames(nextStatuses, _seatNames.value)
+        val previous = _seatStatuses.value
+        val nextStatuses = AuditoriumConfig.setRowStatus(previous, rowLabel, status)
+        val nextNames = AuditoriumConfig.pruneNamesOnStatusChange(previous, nextStatuses, _seatNames.value)
         updateAndPersist(nextStatuses, nextNames)
     }
 
     fun cycleRow(rowLabel: String) {
-        val nextStatuses = AuditoriumConfig.cycleRowStatus(_seatStatuses.value, rowLabel)
-        val nextNames = AuditoriumConfig.pruneNames(nextStatuses, _seatNames.value)
+        val previous = _seatStatuses.value
+        val nextStatuses = AuditoriumConfig.cycleRowStatus(previous, rowLabel)
+        val nextNames = AuditoriumConfig.pruneNamesOnStatusChange(previous, nextStatuses, _seatNames.value)
         updateAndPersist(nextStatuses, nextNames)
     }
 

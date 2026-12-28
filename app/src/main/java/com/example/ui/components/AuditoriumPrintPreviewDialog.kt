@@ -95,6 +95,9 @@ fun AuditoriumPrintPreviewDialog(
     val namedFriends = remember(seatStatuses, seatNames) {
         AuditoriumConfig.namedFriendsList(seatStatuses, seatNames)
     }
+    val namedVisits = remember(seatStatuses, seatNames) {
+        AuditoriumConfig.namedVisitsList(seatStatuses, seatNames)
+    }
     val dateLabel = remember {
         SimpleDateFormat("d 'de' MMMM yyyy · h:mm a", Locale.forLanguageTag("es")).format(Date())
     }
@@ -315,46 +318,21 @@ fun AuditoriumPrintPreviewDialog(
 
                         if (namedFriends.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                color = Color(0xFFF0FDF4),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, PrintGreenStroke.copy(alpha = 0.35f)),
-                                modifier = Modifier.width(620.dp)
-                            ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(10.dp)
-                                ) {
-                                    Text(
-                                        text = "Amigos identificados (${namedFriends.size}) — incluidos en página 2 del PDF",
-                                        color = PrintGreenStroke,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        namedFriends.forEach { friend ->
-                                            Surface(
-                                                color = Color.White,
-                                                shape = RoundedCornerShape(6.dp),
-                                                border = BorderStroke(0.8.dp, PrintGreenStroke.copy(alpha = 0.45f))
-                                            ) {
-                                                Text(
-                                                    text = "${friend.rowLabel}-${friend.seatNumber} · ${friend.name}",
-                                                    color = PrintGreenStroke,
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            PrintNamedGuestsStrip(
+                                title = "Amigos identificados (${namedFriends.size}) — incluidos en página 2 del PDF",
+                                guests = namedFriends,
+                                containerColor = Color(0xFFF0FDF4),
+                                accentColor = PrintGreenStroke
+                            )
+                        }
+                        if (namedVisits.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            PrintNamedGuestsStrip(
+                                title = "Visitas identificadas (${namedVisits.size}) — incluidas en página 2 del PDF",
+                                guests = namedVisits,
+                                containerColor = Color(0xFFF5F3FF),
+                                accentColor = PrintPurpleStroke
+                            )
                         }
                     }
                 }
@@ -547,7 +525,7 @@ private fun PrintPreviewSeatGlyph(
                 style = Stroke(width = 1.1f)
             )
         }
-        if (status == SeatStatus.FRIENDS && !friendName.isNullOrBlank()) {
+        if (status.supportsGuestName && !friendName.isNullOrBlank()) {
             Text(
                 text = AuditoriumConfig.shortFriendLabel(friendName, 6),
                 color = Color.White,
@@ -557,6 +535,56 @@ private fun PrintPreviewSeatGlyph(
                 softWrap = false,
                 modifier = Modifier.padding(top = 4.dp, start = 1.dp, end = 1.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrintNamedGuestsStrip(
+    title: String,
+    guests: List<com.example.model.NamedFriendSeat>,
+    containerColor: Color,
+    accentColor: Color
+) {
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+        modifier = Modifier.width(620.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(10.dp)
+        ) {
+            Text(
+                text = title,
+                color = accentColor,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                guests.forEach { guest ->
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "${guest.rowLabel}-${guest.seatNumber} · ${guest.name}",
+                            color = accentColor,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
