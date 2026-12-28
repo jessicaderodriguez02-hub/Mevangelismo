@@ -20,4 +20,7 @@
     <string name="chat_notification_title_single">1 anuncio nuevo sin leer</string>
     <string name="chat_notification_title_plural">%1$d anuncios sin leer</string>
     <string name="chat_notification_fallback_body">Toca para abrir el chat de anuncios.</string>
+    <string name="auditorium_title">Mapa de Sillas - Auditorio</string>
+    <string name="auditorium_reset_label">Reiniciar mapa</string>
+    <string name="auditorium_print_pdf_label">Imprimir / Guardar PDF</string>
 </resources>

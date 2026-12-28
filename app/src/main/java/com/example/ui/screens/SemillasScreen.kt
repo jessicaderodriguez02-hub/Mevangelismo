@@ -288,12 +288,17 @@ fun SemillasScreen(
             .padding(top = 8.dp)
     ) {
         // Cabecera compacta + selector Mapa / Ranking
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxWidth()
         ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .widthIn(max = 960.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -442,6 +447,7 @@ fun SemillasScreen(
                     )
                 }
             }
+        }
         }
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -897,12 +903,17 @@ private fun SemillasGrowthRankingList(
     val maxTotal = remember(rankedItems) { (rankedItems.maxOfOrNull { it.total } ?: 0).coerceAtLeast(1) }
     val topLeader = rankedItems.firstOrNull { it.total > 0 }
 
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier.fillMaxWidth()
     ) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .widthIn(max = 820.dp)
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1203,6 +1214,7 @@ private fun SemillasGrowthRankingList(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
     }
 }
 

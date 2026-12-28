@@ -1608,3 +1608,186 @@ test("Chat de Anuncios: exclusivo para Administradores y Líderes de Semilla; so
   await assertSucceeds(adminDb.collection("announcements").doc("msg_super").delete());
 });
 
+test("Mapa de Sillas Auditorio: todos leen; solo Administradores o autorizados (Líder/Colaborador) editan; nadie elimina", async () => {
+  await seedTeam();
+  const leaderUid = "semilla_leader_aud_001";
+  const leaderEmail = "lider.auditorio@gmail.com";
+  const past = new Date(Date.now() - 20000);
+  const now = new Date(Date.now() - 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("authorized_emails").doc(leaderEmail).set({
+      email: leaderEmail,
+      name: "Daniel Semilla",
+      role: "semilla_leader",
+      active: true,
+      invitedByUid: SUPER_ADMIN_UID,
+      invitedByName: "Wilfredo RB",
+      createdAt: past,
+      updatedAt: past,
+    });
+    await db.collection("users").doc(leaderUid).set({
+      name: "Daniel Semilla",
+      email: leaderEmail,
+      role: "semilla_leader",
+      active: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const superDb = testEnv
+    .authenticatedContext(SUPER_ADMIN_UID, { email: SUPER_ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const leaderDb = testEnv
+    .authenticatedContext(leaderUid, { email: leaderEmail, email_verified: true })
+    .firestore();
+  const memberDb = testEnv
+    .authenticatedContext(MEMBER_A_UID, { email: MEMBER_A_EMAIL, email_verified: true })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(OUTSIDER_UID, { email: OUTSIDER_EMAIL, email_verified: true })
+    .firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  // Admin y Super Admin pueden escribir el mapa principal
+  await assertSucceeds(
+    adminDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ A1_1: "OCCUPIED" }),
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Carlos Admin",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    superDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ A1_1: "VISIT" }),
+      updatedByUid: SUPER_ADMIN_UID,
+      updatedByName: "Wilfredo RB",
+      updatedAt: now,
+    })
+  );
+
+  // Todos los roles autorizados pueden leer; intrusos y no autenticados no; list denegado
+  await assertSucceeds(superDb.collection("auditorium_maps").doc("main").get());
+  await assertSucceeds(adminDb.collection("auditorium_maps").doc("main").get());
+  await assertSucceeds(leaderDb.collection("auditorium_maps").doc("main").get());
+  await assertSucceeds(memberDb.collection("auditorium_maps").doc("main").get());
+  await assertFails(outsiderDb.collection("auditorium_maps").doc("main").get());
+  await assertFails(anonDb.collection("auditorium_maps").doc("main").get());
+  await assertFails(adminDb.collection("auditorium_maps").get());
+
+  // Por defecto, Líder de Semilla y Colaborador NO pueden modificar ni eliminar el mapa
+  await assertFails(
+    leaderDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ B1_1: "FRIENDS" }),
+      updatedByUid: leaderUid,
+      updatedByName: "Daniel Semilla",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ B1_2: "OCCUPIED" }),
+      updatedByUid: MEMBER_A_UID,
+      updatedByName: "Ana Colaboradora",
+      updatedAt: now,
+    })
+  );
+
+  // Tampoco pueden auto-otorgarse canEditAuditorium en /users ni /authorized_emails
+  await assertFails(
+    leaderDb.collection("users").doc(leaderUid).update({
+      canEditAuditorium: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    leaderDb.collection("authorized_emails").doc(leaderEmail).update({
+      canEditAuditorium: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("users").doc(MEMBER_A_UID).update({
+      canEditAuditorium: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      canEditAuditorium: true,
+      updatedAt: now,
+    })
+  );
+
+  // Admin otorga permiso en batch a Líder de Semilla y Colaborador -> ambos pueden editar
+  const grantLeader = adminDb.batch();
+  grantLeader.update(adminDb.collection("authorized_emails").doc(leaderEmail), {
+    canEditAuditorium: true,
+    updatedAt: now,
+  });
+  grantLeader.update(adminDb.collection("users").doc(leaderUid), {
+    canEditAuditorium: true,
+    updatedAt: now,
+  });
+  await assertSucceeds(grantLeader.commit());
+
+  const grantMember = adminDb.batch();
+  grantMember.update(adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL), {
+    canEditAuditorium: true,
+    updatedAt: now,
+  });
+  grantMember.update(adminDb.collection("users").doc(MEMBER_A_UID), {
+    canEditAuditorium: true,
+    updatedAt: now,
+  });
+  await assertSucceeds(grantMember.commit());
+
+  await assertSucceeds(
+    leaderDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ A2_1: "FRIENDS" }),
+      updatedByUid: leaderUid,
+      updatedByName: "Daniel Semilla",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ B3_5: "VISIT" }),
+      updatedByUid: MEMBER_A_UID,
+      updatedByName: "Ana Colaboradora",
+      updatedAt: now,
+    })
+  );
+
+  // Admin revoca permiso -> vuelven a perder edición inmediatamente
+  const revokeMember = adminDb.batch();
+  revokeMember.update(adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL), {
+    canEditAuditorium: false,
+    updatedAt: now,
+  });
+  revokeMember.update(adminDb.collection("users").doc(MEMBER_A_UID), {
+    canEditAuditorium: false,
+    updatedAt: now,
+  });
+  await assertSucceeds(revokeMember.commit());
+
+  await assertFails(
+    memberDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ B3_5: "OCCUPIED" }),
+      updatedByUid: MEMBER_A_UID,
+      updatedByName: "Ana Colaboradora",
+      updatedAt: now,
+    })
+  );
+
+  // Nadie puede eliminar el documento del mapa (ni Super Admin)
+  await assertFails(superDb.collection("auditorium_maps").doc("main").delete());
+});
+
+

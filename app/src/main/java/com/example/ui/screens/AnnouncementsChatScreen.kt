@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -236,15 +237,20 @@ fun AnnouncementsChatScreen(
         )
 
         AnimatedVisibility(visible = showNotificationBanner) {
-            Surface(
-                color = SapphireContainer,
-                border = BorderStroke(1.dp, SapphireAccent.copy(alpha = 0.45f)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("chat_notification_permission_banner")
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth()
             ) {
+                Surface(
+                    color = SapphireContainer,
+                    border = BorderStroke(1.dp, SapphireAccent.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .widthIn(max = 780.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("chat_notification_permission_banner")
+                ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -269,6 +275,7 @@ fun AnnouncementsChatScreen(
                         Text("Activar")
                     }
                 }
+            }
             }
         }
 
@@ -310,14 +317,19 @@ fun AnnouncementsChatScreen(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("chat_messages_list")
+                        Box(
+                            contentAlignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
                         ) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .widthIn(max = 780.dp)
+                                    .fillMaxSize()
+                                    .testTag("chat_messages_list")
+                            ) {
                             itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
                                 val prevDateKey = messages.getOrNull(index - 1)?.let { dayKey(it.effectiveMillis) }
                                 val thisDateKey = dayKey(msg.effectiveMillis)
@@ -344,6 +356,7 @@ fun AnnouncementsChatScreen(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
@@ -358,11 +371,16 @@ fun AnnouncementsChatScreen(
                 .fillMaxWidth()
                 .navigationBarsPadding()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth()
             ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 780.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -479,6 +497,7 @@ fun AnnouncementsChatScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -594,30 +613,32 @@ private fun AnnouncementBubble(
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     }
 
-    Row(
-        horizontalArrangement = when {
-            message.important -> Arrangement.Center
-            isOwn -> Arrangement.End
-            else -> Arrangement.Start
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Surface(
-            color = bubbleContainer,
-            border = bubbleBorder,
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (!isOwn && !message.important) 4.dp else 16.dp,
-                bottomEnd = if (isOwn && !message.important) 4.dp else 16.dp
-            ),
-            modifier = Modifier
-                .then(
-                    if (message.important) Modifier.fillMaxWidth()
-                    else Modifier.widthIn(max = 320.dp)
-                )
-                .testTag("chat_message_${message.id}")
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val bubbleMaxWidth = (maxWidth * 0.80f).coerceIn(240.dp, 480.dp)
+        Row(
+            horizontalArrangement = when {
+                message.important -> Arrangement.Center
+                isOwn -> Arrangement.End
+                else -> Arrangement.Start
+            },
+            modifier = Modifier.fillMaxWidth()
         ) {
+            Surface(
+                color = bubbleContainer,
+                border = bubbleBorder,
+                shape = RoundedCornerShape(
+                    topStart = 16.dp,
+                    topEnd = 16.dp,
+                    bottomStart = if (!isOwn && !message.important) 4.dp else 16.dp,
+                    bottomEnd = if (isOwn && !message.important) 4.dp else 16.dp
+                ),
+                modifier = Modifier
+                    .then(
+                        if (message.important) Modifier.fillMaxWidth()
+                        else Modifier.widthIn(max = bubbleMaxWidth)
+                    )
+                    .testTag("chat_message_${message.id}")
+            ) {
             Column(
                 modifier = Modifier.padding(
                     start = 12.dp,
@@ -727,6 +748,7 @@ private fun AnnouncementBubble(
                 }
             }
         }
+    }
     }
 }
 

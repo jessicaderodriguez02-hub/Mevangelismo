@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
@@ -127,6 +128,7 @@ fun TeamManagementScreen(
         onDone: () -> Unit
     ) -> Unit)? = null,
     onUpdateSemillaPermission: ((invite: AuthorizedEmail, allowed: Boolean, existingUid: String?) -> Unit)? = null,
+    onUpdateAuditoriumPermission: ((invite: AuthorizedEmail, allowed: Boolean, existingUid: String?) -> Unit)? = null,
     onShowFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -481,6 +483,11 @@ fun TeamManagementScreen(
                                             onUpdateSemillaPermission(invite, allowed, linkedUser?.id)
                                         }
                                     } else null,
+                                    onAuditoriumPermissionToggle = if (onUpdateAuditoriumPermission != null) {
+                                        { allowed ->
+                                            onUpdateAuditoriumPermission(invite, allowed, linkedUser?.id)
+                                        }
+                                    } else null,
                                     onDelete = { inviteToDelete = invite }
                                 )
                             }
@@ -595,6 +602,7 @@ private fun AuthorizedMemberCard(
     onRoleChange: (UserRole) -> Unit,
     onActiveToggle: (Boolean) -> Unit,
     onSemillaPermissionToggle: ((Boolean) -> Unit)? = null,
+    onAuditoriumPermissionToggle: ((Boolean) -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val isLeaderRole = invite.parsedRole.isAdminOrAbove
@@ -824,6 +832,45 @@ private fun AuthorizedMemberCard(
                                 enabled = !isSaving,
                                 onCheckedChange = onSemillaPermissionToggle,
                                 modifier = Modifier.testTag("toggle_semilla_permission_${invite.email}")
+                            )
+                        }
+                    }
+                }
+                if (!invite.parsedRole.isAdminOrAbove && onAuditoriumPermissionToggle != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EventSeat,
+                                contentDescription = null,
+                                tint = if (invite.canEditAuditorium) OliveSage else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Permiso para editar Auditorio",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Permite marcar o reiniciar el Mapa de Sillas",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = invite.canEditAuditorium,
+                                enabled = !isSaving,
+                                onCheckedChange = onAuditoriumPermissionToggle,
+                                modifier = Modifier.testTag("toggle_auditorium_permission_${invite.email}")
                             )
                         }
                     }

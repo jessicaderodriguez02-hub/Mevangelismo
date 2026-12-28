@@ -28,20 +28,26 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.LockPerson
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +99,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.auth.signOut
+import com.example.data.AuditoriumSeatStore
 import com.example.data.EvangelismRepository
 import com.example.data.FirestoreProvider
 import com.example.model.AccessStatus
@@ -103,6 +110,7 @@ import com.example.ui.components.LegalDocumentTab
 import com.example.ui.components.LegalPolicyDialog
 import com.example.ui.components.MyProfileDialog
 import com.example.ui.screens.AnnouncementsChatScreen
+import com.example.ui.screens.AuditoriumSeatsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DecisionDetailScreen
 import com.example.ui.screens.FollowUpListScreen
@@ -133,6 +141,7 @@ private object Routes {
     const val DASHBOARD = "dashboard"
     const val TEAM = "team"
     const val CHAT = "announcements_chat"
+    const val AUDITORIUM = "auditorium_seats"
     const val DETAIL = "detail/{decisionId}"
 
     fun detail(decisionId: String) = "detail/$decisionId"
@@ -270,6 +279,7 @@ private fun EvangelismoShell(
     val semillasState by viewModel.semillasState.collectAsStateWithLifecycle()
     val semillaRanking by viewModel.semillaRankingState.collectAsStateWithLifecycle()
     val semillaLogoStyle by viewModel.semillaLogoStyleState.collectAsStateWithLifecycle()
+    val auditoriumRemote by viewModel.auditoriumRemoteState.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val unreadChatCount by viewModel.unreadChatCountState.collectAsStateWithLifecycle()
     val effectiveChatReadAtMillis by viewModel.effectiveChatReadAtMillisState.collectAsStateWithLifecycle()
@@ -476,8 +486,26 @@ private fun EvangelismoShell(
             val currentRoute = navBackStackEntry?.destination?.route
             val isDetailScreen = currentRoute?.startsWith("detail/") == true
             val isChatScreen = currentRoute == Routes.CHAT
+            val isAuditoriumScreen = currentRoute == Routes.AUDITORIUM
             val canAccessChat = role != UserRole.MEMBER
-            val hideChrome = isDetailScreen || isChatScreen
+            val hideChrome = isDetailScreen || isChatScreen || isAuditoriumScreen
+
+            val auditoriumStore = remember(context) { AuditoriumSeatStore(context) }
+            val auditoriumSeats by auditoriumStore.seatStatuses.collectAsStateWithLifecycle()
+            val auditoriumSeatNames by auditoriumStore.seatNames.collectAsStateWithLifecycle()
+            val canEditAuditorium = role.isAdminOrAbove || profile.canEditAuditorium
+            var showMoreMenu by remember { mutableStateOf(false) }
+
+            LaunchedEffect(
+                auditoriumRemote.exists,
+                auditoriumRemote.seatStatuses,
+                auditoriumRemote.seatNames,
+                auditoriumRemote.hasPendingWrites
+            ) {
+                if (auditoriumRemote.exists && !auditoriumRemote.hasPendingWrites) {
+                    auditoriumStore.replaceAll(auditoriumRemote.seatStatuses, auditoriumRemote.seatNames)
+                }
+            }
 
             var lastNotifiedUnreadCount by remember(currentUserId) { mutableStateOf(0) }
             var lastReadBeforeOpenChat by remember { mutableStateOf(0L) }
@@ -588,7 +616,7 @@ private fun EvangelismoShell(
                     .fillMaxSize()
                     .onSizeChanged { size ->
                         val widthDp = with(density) { size.width.toDp() }
-                        val shouldUseRail = widthDp >= 840.dp
+                        val shouldUseRail = widthDp >= 600.dp
                         if (useNavRail != shouldUseRail) {
                             useNavRail = shouldUseRail
                         }
@@ -628,6 +656,19 @@ private fun EvangelismoShell(
                                     }
                                 },
                                 actions = {
+                                    IconButton(
+                                        onClick = {
+                                            navController.navigate(Routes.AUDITORIUM) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("open_auditorium_seats_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EventSeat,
+                                            contentDescription = stringResource(R.string.auditorium_title)
+                                        )
+                                    }
                                     if (canAccessChat) {
                                         IconButton(
                                             onClick = {
@@ -675,25 +716,49 @@ private fun EvangelismoShell(
                                         onClick = { showMyProfileDialog = true },
                                         modifier = Modifier.testTag("my_profile_button")
                                     )
-                                    IconButton(
-                                        onClick = { legalDialogTab = LegalDocumentTab.TERMS },
-                                        modifier = Modifier.testTag("legal_policies_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Policy,
-                                            contentDescription = "Términos y políticas de uso"
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            signOut(credentialManager.value, scope, onSignedOut)
-                                        },
-                                        modifier = Modifier.testTag("sign_out_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                            contentDescription = "Cerrar sesión"
-                                        )
+                                    Box {
+                                        IconButton(
+                                            onClick = { showMoreMenu = true },
+                                            modifier = Modifier.testTag("more_options_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "Más opciones"
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = showMoreMenu,
+                                            onDismissRequest = { showMoreMenu = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Términos y políticas de uso") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Policy,
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    legalDialogTab = LegalDocumentTab.TERMS
+                                                },
+                                                modifier = Modifier.testTag("legal_policies_button")
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Cerrar sesión") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                                        contentDescription = null
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    signOut(credentialManager.value, scope, onSignedOut)
+                                                },
+                                                modifier = Modifier.testTag("sign_out_button")
+                                            )
+                                        }
                                     }
                                 }
                             )
@@ -703,7 +768,8 @@ private fun EvangelismoShell(
                         val isImeVisible = WindowInsets.isImeVisible
                         if (!useNavRail && !hideChrome && !isImeVisible) {
                             NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.testTag("app_navigation_bar")
                             ) {
                                 tabs.forEach { tab ->
                                     NavigationBarItem(
@@ -718,7 +784,14 @@ private fun EvangelismoShell(
                                         icon = {
                                             Icon(tab.icon, contentDescription = tab.label)
                                         },
-                                        label = { Text(tab.label) },
+                                        label = {
+                                            Text(
+                                                text = tab.label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         modifier = Modifier.testTag(tab.tag)
                                     )
                                 }
@@ -735,7 +808,10 @@ private fun EvangelismoShell(
                         if (useNavRail && !hideChrome) {
                             NavigationRail(
                                 containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxHeight()
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .testTag("app_navigation_rail")
                             ) {
                                 Spacer(modifier = Modifier.height(12.dp))
                                 tabs.forEach { tab ->
@@ -749,7 +825,14 @@ private fun EvangelismoShell(
                                             }
                                         },
                                         icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                        label = { Text(tab.label) },
+                                        label = {
+                                            Text(
+                                                text = tab.label,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         modifier = Modifier.testTag(tab.tag)
                                     )
                                 }
@@ -758,7 +841,9 @@ private fun EvangelismoShell(
 
                         Surface(
                             color = MaterialTheme.colorScheme.background,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         ) {
                             NavHost(
                                 navController = navController,
@@ -873,6 +958,7 @@ private fun EvangelismoShell(
                                         onInviteMemberWithContact = viewModel::inviteTeamMember,
                                         onUpdateMemberProfile = viewModel::updateTeamMemberProfile,
                                         onUpdateSemillaPermission = viewModel::updateMemberSemillaPermission,
+                                        onUpdateAuditoriumPermission = viewModel::updateMemberAuditoriumPermission,
                                         onShowFeedback = viewModel::showFeedback
                                     )
                                 }
@@ -896,6 +982,62 @@ private fun EvangelismoShell(
                                         },
                                         onDeleteMessage = viewModel::deleteAnnouncement,
                                         onDeleteMessagesBulk = viewModel::deleteAnnouncementsBulk
+                                    )
+                                }
+
+                                composable(Routes.AUDITORIUM) {
+                                    AuditoriumSeatsScreen(
+                                        seatStatuses = auditoriumSeats,
+                                        seatNames = auditoriumSeatNames,
+                                        canEdit = canEditAuditorium,
+                                        updatedByName = auditoriumRemote.updatedByName,
+                                        onCycleSeat = { seatId ->
+                                            if (canEditAuditorium) {
+                                                auditoriumStore.cycleSeat(seatId)
+                                                viewModel.saveAuditoriumSeats(
+                                                    auditoriumStore.seatStatuses.value,
+                                                    immediate = false,
+                                                    seatNames = auditoriumStore.seatNames.value
+                                                )
+                                            }
+                                        },
+                                        onSetSeatStatus = { seatId, status, friendName ->
+                                            if (canEditAuditorium) {
+                                                auditoriumStore.setSeatStatus(seatId, status, friendName)
+                                                viewModel.saveAuditoriumSeats(
+                                                    auditoriumStore.seatStatuses.value,
+                                                    immediate = true,
+                                                    seatNames = auditoriumStore.seatNames.value
+                                                )
+                                            }
+                                        },
+                                        onSetRowStatus = { rowLabel, status ->
+                                            if (canEditAuditorium) {
+                                                auditoriumStore.setRowStatus(rowLabel, status)
+                                                viewModel.saveAuditoriumSeats(
+                                                    auditoriumStore.seatStatuses.value,
+                                                    immediate = true,
+                                                    seatNames = auditoriumStore.seatNames.value
+                                                )
+                                            }
+                                        },
+                                        onCycleRow = { rowLabel ->
+                                            if (canEditAuditorium) {
+                                                auditoriumStore.cycleRow(rowLabel)
+                                                viewModel.saveAuditoriumSeats(
+                                                    auditoriumStore.seatStatuses.value,
+                                                    immediate = true,
+                                                    seatNames = auditoriumStore.seatNames.value
+                                                )
+                                            }
+                                        },
+                                        onResetAll = {
+                                            if (canEditAuditorium) {
+                                                auditoriumStore.resetAll()
+                                                viewModel.saveAuditoriumSeats(emptyMap(), immediate = true, seatNames = emptyMap())
+                                            }
+                                        },
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
 

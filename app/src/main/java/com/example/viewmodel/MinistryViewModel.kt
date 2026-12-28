@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AuditoriumRemoteState
 import com.example.data.EvangelismRepository
 import com.example.data.toFriendlySpanishError
 import com.example.model.AccessStatus
@@ -20,6 +21,7 @@ import com.example.model.FollowUpStatus
 import com.example.model.LiveDocState
 import com.example.model.MemberDecisionTab
 import com.example.model.MinistryMetrics
+import com.example.model.SeatStatus
 import com.example.model.Semilla
 import com.example.model.SemillaAnalytics
 import com.example.model.SemillaDraft
@@ -36,7 +38,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -85,6 +89,7 @@ class MinistryViewModel(
     val localChatReadAtMillis: StateFlow<Long> = _localChatReadAtMillis.asStateFlow()
 
     private val _isChatScreenVisible = MutableStateFlow(false)
+    private var auditoriumSaveJob: Job? = null
 
     init {
         verifyAccessAndProfile()
@@ -203,12 +208,16 @@ class MinistryViewModel(
                     val inviteData = (inviteDoc as? LiveDocState.Exists)?.data
                     val inviteRole = inviteData?.role
                     val inviteCanSemilla = inviteData?.canRegisterInSemilla
+                    val inviteCanAuditorium = inviteData?.canEditAuditorium
                     var resolved = userDoc.data
                     if (!isSuper && inviteRole != null && resolved.role != inviteRole) {
                         resolved = resolved.copy(role = inviteRole)
                     }
                     if (!isSuper && inviteCanSemilla != null && resolved.canRegisterInSemilla != inviteCanSemilla) {
                         resolved = resolved.copy(canRegisterInSemilla = inviteCanSemilla)
+                    }
+                    if (!isSuper && inviteCanAuditorium != null && resolved.canEditAuditorium != inviteCanAuditorium) {
+                        resolved = resolved.copy(canEditAuditorium = inviteCanAuditorium)
                     }
                     resolved
                 }
@@ -366,6 +375,23 @@ class MinistryViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = SemillaLogoStyle.SEMILLA
+        )
+
+    /**
+     * Estado compartido en tiempo real del Mapa de Sillas - Auditorio (visible para todos los roles).
+     */
+    val auditoriumRemoteState: StateFlow<AuditoriumRemoteState> =
+        activeProfileFlow.flatMapLatest { profile ->
+            if (profile != null && profile.active) {
+                flow { emitAll(getRepository().createAuditoriumRepository().observeAuditoriumMap(currentUserId)) }
+                    .catch { emit(AuditoriumRemoteState()) }
+            } else {
+                flowOf(AuditoriumRemoteState())
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = AuditoriumRemoteState()
         )
 
     /**
@@ -692,6 +718,58 @@ class MinistryViewModel(
             }.onFailure { error ->
                 _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
             }
+        }
+    }
+
+    fun updateMemberAuditoriumPermission(
+        invite: AuthorizedEmail,
+        allowed: Boolean,
+        existingUserUid: String?
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().updateAuditoriumEditPermission(
+                invite = invite,
+                allowed = allowed,
+                existingUserUid = existingUserUid
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = if (allowed) {
+                    "Permiso para editar el Auditorio otorgado a ${invite.name}"
+                } else {
+                    "Permiso para editar el Auditorio revocado a ${invite.name}"
+                }
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
+    fun saveAuditoriumSeats(
+        seatStatuses: Map<String, SeatStatus>,
+        immediate: Boolean = false,
+        seatNames: Map<String, String> = emptyMap()
+    ) {
+        val profile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile ?: return
+        val canEdit = profile.parsedRole.isAdminOrAbove || profile.canEditAuditorium
+        if (!canEdit) {
+            _feedbackMessage.value = "Solo Administradores o usuarios autorizados pueden modificar el Mapa de Sillas."
+            return
+        }
+        val statusSnapshot = seatStatuses.toMap()
+        val namesSnapshot = seatNames.toMap()
+        val editorName = profile.name.ifBlank { profile.parsedRole.labelEs }
+        auditoriumSaveJob?.cancel()
+        auditoriumSaveJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(250L)
+            }
+            getRepository().createAuditoriumRepository()
+                .saveAuditoriumSeats(statusSnapshot, editorName, namesSnapshot)
+                .onFailure { error ->
+                    _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+                }
         }
     }
 

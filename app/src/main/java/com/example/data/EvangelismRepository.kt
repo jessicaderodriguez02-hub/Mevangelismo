@@ -105,10 +105,12 @@ class EvangelismRepository(
             var inviteWhatsapp: String? = null
             var invitePhoto: String? = null
             var inviteCanRegisterInSemilla = false
+            var inviteCanEditAuditorium = false
 
             if (isSuperAdmin) {
                 expectedRole = UserRole.SUPER_ADMIN
                 inviteCanRegisterInSemilla = true
+                inviteCanEditAuditorium = true
                 // Mantener oculto al Super Administrador: no dejar registro en authorized_emails
                 runCatching {
                     db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower).delete().await()
@@ -144,6 +146,7 @@ class EvangelismRepository(
                     else -> UserRole.MEMBER
                 }
                 inviteCanRegisterInSemilla = inviteSnap.getBoolean("canRegisterInSemilla") == true
+                inviteCanEditAuditorium = inviteSnap.getBoolean("canEditAuditorium") == true
                 val invitedName = inviteSnap.getString("name")?.trim()
                 if (!invitedName.isNullOrBlank() && user.displayName.isNullOrBlank()) {
                     preferredName = invitedName.take(100)
@@ -163,6 +166,7 @@ class EvangelismRepository(
                     "role" to expectedRole.value,
                     "active" to true,
                     "canRegisterInSemilla" to inviteCanRegisterInSemilla,
+                    "canEditAuditorium" to inviteCanEditAuditorium,
                     "phone" to invitePhone,
                     "whatsapp" to inviteWhatsapp,
                     "photoBase64" to invitePhoto,
@@ -180,6 +184,7 @@ class EvangelismRepository(
                             role = expectedRole.value,
                             active = true,
                             canRegisterInSemilla = inviteCanRegisterInSemilla,
+                            canEditAuditorium = inviteCanEditAuditorium,
                             phone = invitePhone,
                             whatsapp = inviteWhatsapp,
                             photoBase64 = invitePhoto,
@@ -210,6 +215,7 @@ class EvangelismRepository(
             val needsSync = existing.role != expectedRole.value ||
                 !existing.active ||
                 (!isSuperAdmin && existing.canRegisterInSemilla != inviteCanRegisterInSemilla) ||
+                (!isSuperAdmin && existing.canEditAuditorium != inviteCanEditAuditorium) ||
                 (existing.phone == null && invitePhone != null) ||
                 (existing.whatsapp == null && inviteWhatsapp != null) ||
                 (existing.photoBase64 == null && invitePhoto != null)
@@ -223,6 +229,9 @@ class EvangelismRepository(
                 if (!isSuperAdmin && existing.canRegisterInSemilla != inviteCanRegisterInSemilla) {
                     updates["canRegisterInSemilla"] = inviteCanRegisterInSemilla
                 }
+                if (!isSuperAdmin && existing.canEditAuditorium != inviteCanEditAuditorium) {
+                    updates["canEditAuditorium"] = inviteCanEditAuditorium
+                }
                 if (existing.phone == null && invitePhone != null) updates["phone"] = invitePhone
                 if (existing.whatsapp == null && inviteWhatsapp != null) updates["whatsapp"] = inviteWhatsapp
                 if (existing.photoBase64 == null && invitePhoto != null) updates["photoBase64"] = invitePhoto
@@ -235,6 +244,7 @@ class EvangelismRepository(
                             role = expectedRole.value,
                             active = true,
                             canRegisterInSemilla = if (isSuperAdmin) true else inviteCanRegisterInSemilla,
+                            canEditAuditorium = if (isSuperAdmin) true else inviteCanEditAuditorium,
                             phone = resolvedPhone,
                             whatsapp = resolvedWhatsapp,
                             photoBase64 = resolvedPhoto
@@ -774,6 +784,44 @@ class EvangelismRepository(
     }
 
     /**
+     * Concede o revoca el permiso para que un Líder de Semilla o Colaborador edite el Mapa de Sillas - Auditorio.
+     */
+    suspend fun updateAuditoriumEditPermission(
+        invite: AuthorizedEmail,
+        allowed: Boolean,
+        existingUserUid: String?
+    ): Result<Unit> {
+        val emailLower = invite.email.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+        return try {
+            requireUserId()
+            require(emailLower != SUPER_ADMIN_EMAIL) {
+                "No es posible modificar este acceso."
+            }
+            val payload = mapOf(
+                "canEditAuditorium" to allowed,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existingUserUid.isNullOrBlank()) {
+                val batch = db.batch()
+                batch.update(db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower), payload)
+                batch.update(db.collection(USERS_COLLECTION).document(existingUserUid), payload)
+                batch.commit().awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            } else {
+                db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+                    .update(payload)
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Revoca definitivamente el acceso de una cuenta Gmail del equipo.
      */
     suspend fun removeAuthorizedAccess(
@@ -1254,4 +1302,6 @@ class EvangelismRepository(
     internal fun createSemillaRepository(): SemillaRepository = SemillaRepository(db, auth)
 
     internal fun createAnnouncementRepository(): AnnouncementRepository = AnnouncementRepository(db, auth)
+
+    internal fun createAuditoriumRepository(): AuditoriumRepository = AuditoriumRepository(db, auth)
 }
