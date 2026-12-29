@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
@@ -77,10 +79,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -99,12 +101,16 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.auth.signOut
+import com.example.data.AuditoriumHistoryStore
 import com.example.data.AuditoriumSeatStore
 import com.example.data.EvangelismRepository
 import com.example.data.FirestoreProvider
 import com.example.model.AccessStatus
+import com.example.model.AuditoriumConfig
+import com.example.model.DecisionFiltering
 import com.example.model.UiState
 import com.example.model.UserRole
+import com.example.ui.components.AuditoriumPermissionRevokedDialog
 import com.example.ui.components.EmptyMinistryState
 import com.example.ui.components.LegalDocumentTab
 import com.example.ui.components.LegalPolicyDialog
@@ -487,28 +493,87 @@ private fun EvangelismoShell(
             val isDetailScreen = currentRoute?.startsWith("detail/") == true
             val isChatScreen = currentRoute == Routes.CHAT
             val isAuditoriumScreen = currentRoute == Routes.AUDITORIUM
-            val canAccessChat = role != UserRole.MEMBER
+            val canAccessChat = role != UserRole.MEMBER && role != UserRole.DOOR_SERVER
             val hideChrome = isDetailScreen || isChatScreen || isAuditoriumScreen
 
-            val auditoriumStore = remember(context) { AuditoriumSeatStore(context) }
+            val auditoriumStore = remember(context) {
+                AuditoriumSeatStore(
+                    context = context,
+                    loadImmediately = false,
+                    persistAsync = true
+                )
+            }
+            val historyStore = remember(context) {
+                AuditoriumHistoryStore(
+                    context = context,
+                    loadImmediately = false,
+                    persistAsync = true
+                )
+            }
             val auditoriumSeats by auditoriumStore.seatStatuses.collectAsStateWithLifecycle()
             val auditoriumSeatNames by auditoriumStore.seatNames.collectAsStateWithLifecycle()
+            val auditoriumWaitingGuests by auditoriumStore.waitingGuests.collectAsStateWithLifecycle()
+            val auditoriumSeatGroups by auditoriumStore.seatGroups.collectAsStateWithLifecycle()
+            val auditoriumSnapshots by historyStore.snapshots.collectAsStateWithLifecycle()
+            val isDoorServer = role == UserRole.DOOR_SERVER
+            val canAccessDoorMode = role.isAdminOrAbove || isDoorServer || profile.canAccessDoorMode
             val canEditAuditorium = role.isAdminOrAbove || profile.canEditAuditorium
+            val canRegisterDoorQueue = canAccessDoorMode || canEditAuditorium
+            var openAuditoriumInDoorMode by remember(currentUserId, isDoorServer) { mutableStateOf(isDoorServer) }
             var showMoreMenu by remember { mutableStateOf(false) }
+            var prefilledRegisterName by remember { mutableStateOf<String?>(null) }
+            var previousCanEditAuditorium by remember(currentUserId) { mutableStateOf<Boolean?>(null) }
+            var showAuditoriumPermissionRevokedOverlay by remember(currentUserId) { mutableStateOf(false) }
+
+            LaunchedEffect(currentUserId, canEditAuditorium) {
+                val prev = previousCanEditAuditorium
+                if (prev == true && !canEditAuditorium && navController.currentDestination?.route != Routes.AUDITORIUM) {
+                    showAuditoriumPermissionRevokedOverlay = true
+                }
+                previousCanEditAuditorium = canEditAuditorium
+            }
+
+            LaunchedEffect(currentUserId, isDoorServer) {
+                if (isDoorServer) {
+                    openAuditoriumInDoorMode = true
+                    if (navController.currentDestination?.route != Routes.AUDITORIUM) {
+                        navController.navigate(Routes.AUDITORIUM) {
+                            popUpTo(0) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            }
+
+            LaunchedEffect(auditoriumStore) {
+                auditoriumStore.loadFromDisk()
+            }
+            LaunchedEffect(historyStore) {
+                historyStore.loadFromDisk()
+            }
 
             LaunchedEffect(
                 auditoriumRemote.exists,
                 auditoriumRemote.seatStatuses,
                 auditoriumRemote.seatNames,
+                auditoriumRemote.waitingGuests,
+                auditoriumRemote.seatGroups,
                 auditoriumRemote.hasPendingWrites
             ) {
                 if (auditoriumRemote.exists && !auditoriumRemote.hasPendingWrites) {
-                    auditoriumStore.replaceAll(auditoriumRemote.seatStatuses, auditoriumRemote.seatNames)
+                    auditoriumStore.replaceAll(
+                        auditoriumRemote.seatStatuses,
+                        auditoriumRemote.seatNames,
+                        auditoriumRemote.waitingGuests,
+                        auditoriumRemote.seatGroups
+                    )
                 }
             }
 
             var lastNotifiedUnreadCount by remember(currentUserId) { mutableStateOf(0) }
             var lastReadBeforeOpenChat by remember { mutableStateOf(0L) }
+
+            val lifecycleOwner = LocalLifecycleOwner.current
 
             // Create notification channel & gently request POST_NOTIFICATIONS after initial window sync completes
             LaunchedEffect(canAccessChat) {
@@ -523,9 +588,11 @@ private fun EvangelismoShell(
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     ) {
                         // Allow Activity SurfaceSyncGroup transaction to finish before presenting system dialog
-                        delay(1500L)
-                        promptedNotifOnce = true
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        delay(2500L)
+                        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            promptedNotifOnce = true
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
                     }
                 } else {
                     withContext(Dispatchers.IO) {
@@ -586,6 +653,10 @@ private fun EvangelismoShell(
 
             val teamList = (teamMembersState as? UiState.Success)?.data.orEmpty()
             val semillaList = (semillasState as? UiState.Success)?.data?.items.orEmpty()
+            val allDecisionsList = (allDecisionsState as? UiState.Success)?.data?.items.orEmpty()
+            val overdueFollowUpCount = remember(allDecisionsList) {
+                DecisionFiltering.countOverdueFollowUps(allDecisionsList)
+            }
             val ledSemillaNames = remember(semillaList, currentUserId) {
                 semillaList.filter { it.leaderUid == currentUserId }.map { it.name }
             }
@@ -608,20 +679,10 @@ private fun EvangelismoShell(
                 )
             }
 
-            val density = LocalDensity.current
-            var useNavRail by remember { mutableStateOf(false) }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { size ->
-                        val widthDp = with(density) { size.width.toDp() }
-                        val shouldUseRail = widthDp >= 600.dp
-                        if (useNavRail != shouldUseRail) {
-                            useNavRail = shouldUseRail
-                        }
-                    }
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize()
             ) {
+                val useNavRail = maxWidth >= 600.dp
                 Scaffold(
                     contentWindowInsets = WindowInsets.safeDrawing,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -656,8 +717,25 @@ private fun EvangelismoShell(
                                     }
                                 },
                                 actions = {
+                                    if (canAccessDoorMode) {
+                                        IconButton(
+                                            onClick = {
+                                                openAuditoriumInDoorMode = true
+                                                navController.navigate(Routes.AUDITORIUM) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("open_door_mode_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DoorFront,
+                                                contentDescription = "Modo recepción en puerta"
+                                            )
+                                        }
+                                    }
                                     IconButton(
                                         onClick = {
+                                            openAuditoriumInDoorMode = false
                                             navController.navigate(Routes.AUDITORIUM) {
                                                 launchSingleTop = true
                                             }
@@ -782,7 +860,26 @@ private fun EvangelismoShell(
                                             }
                                         },
                                         icon = {
-                                            Icon(tab.icon, contentDescription = tab.label)
+                                            if (tab.route == Routes.FOLLOW_UP && overdueFollowUpCount > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(
+                                                            containerColor = TerracottaRose,
+                                                            contentColor = MidnightNavy,
+                                                            modifier = Modifier.testTag("followup_overdue_badge")
+                                                        ) {
+                                                            Text(
+                                                                text = if (overdueFollowUpCount > 99) "99+" else overdueFollowUpCount.toString(),
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(tab.icon, contentDescription = "${tab.label}, $overdueFollowUpCount pendientes +48h")
+                                                }
+                                            } else {
+                                                Icon(tab.icon, contentDescription = tab.label)
+                                            }
                                         },
                                         label = {
                                             Text(
@@ -824,7 +921,28 @@ private fun EvangelismoShell(
                                                 restoreState = true
                                             }
                                         },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        icon = {
+                                            if (tab.route == Routes.FOLLOW_UP && overdueFollowUpCount > 0) {
+                                                BadgedBox(
+                                                    badge = {
+                                                        Badge(
+                                                            containerColor = TerracottaRose,
+                                                            contentColor = MidnightNavy,
+                                                            modifier = Modifier.testTag("followup_overdue_badge")
+                                                        ) {
+                                                            Text(
+                                                                text = if (overdueFollowUpCount > 99) "99+" else overdueFollowUpCount.toString(),
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(tab.icon, contentDescription = "${tab.label}, $overdueFollowUpCount pendientes +48h")
+                                                }
+                                            } else {
+                                                Icon(tab.icon, contentDescription = tab.label)
+                                            }
+                                        },
                                         label = {
                                             Text(
                                                 text = tab.label,
@@ -845,9 +963,12 @@ private fun EvangelismoShell(
                                 .weight(1f)
                                 .fillMaxHeight()
                         ) {
+                            val initialRoute = remember(currentUserId) {
+                                if (isDoorServer) Routes.AUDITORIUM else Routes.REGISTER
+                            }
                             NavHost(
                                 navController = navController,
-                                startDestination = Routes.REGISTER
+                                startDestination = initialRoute
                             ) {
                                 composable(Routes.REGISTER) {
                                     val availableRegisterSemillas = remember(
@@ -876,6 +997,8 @@ private fun EvangelismoShell(
                                         defaultSemillaId = defaultRegisterSemillaId,
                                         userRole = role,
                                         hasAdminSemillaPermission = profile.canRegisterInSemilla,
+                                        prefilledName = prefilledRegisterName,
+                                        onConsumePrefilledName = { prefilledRegisterName = null },
                                         onSubmitDecision = { draft, onSuccess ->
                                             viewModel.registerDecision(draft) { decisionId ->
                                                 onSuccess(decisionId)
@@ -893,7 +1016,8 @@ private fun EvangelismoShell(
                                         decisionsState = filteredDecisionsState,
                                         filters = filters,
                                         teamMembers = teamList,
-                                        unfilteredDecisions = (allDecisionsState as? UiState.Success)?.data?.items.orEmpty(),
+                                        semillas = semillaList,
+                                        unfilteredDecisions = allDecisionsList,
                                         availableEvents = availableEvents,
                                         followUpReport = followUpReport,
                                         onSearchChange = viewModel::updateSearchQuery,
@@ -959,6 +1083,7 @@ private fun EvangelismoShell(
                                         onUpdateMemberProfile = viewModel::updateTeamMemberProfile,
                                         onUpdateSemillaPermission = viewModel::updateMemberSemillaPermission,
                                         onUpdateAuditoriumPermission = viewModel::updateMemberAuditoriumPermission,
+                                        onUpdateDoorModePermission = viewModel::updateMemberDoorModePermission,
                                         onShowFeedback = viewModel::showFeedback
                                     )
                                 }
@@ -989,7 +1114,19 @@ private fun EvangelismoShell(
                                     AuditoriumSeatsScreen(
                                         seatStatuses = auditoriumSeats,
                                         seatNames = auditoriumSeatNames,
+                                        waitingGuests = auditoriumWaitingGuests,
+                                        seatGroups = auditoriumSeatGroups,
                                         canEdit = canEditAuditorium,
+                                        canRegisterQueue = canRegisterDoorQueue,
+                                        startInDoorMode = isDoorServer || (openAuditoriumInDoorMode && canAccessDoorMode),
+                                        canUseDoorMode = canAccessDoorMode,
+                                        canSendToFollowUp = !isDoorServer,
+                                        isDoorServerRole = isDoorServer,
+                                        showBackButton = !isDoorServer,
+                                        isAdmin = role.isAdminOrAbove,
+                                        onSignOut = if (isDoorServer) {
+                                            { signOut(credentialManager.value, scope, onSignedOut) }
+                                        } else null,
                                         updatedByName = auditoriumRemote.updatedByName,
                                         onCycleSeat = { seatId ->
                                             if (canEditAuditorium) {
@@ -997,7 +1134,9 @@ private fun EvangelismoShell(
                                                 viewModel.saveAuditoriumSeats(
                                                     auditoriumStore.seatStatuses.value,
                                                     immediate = false,
-                                                    seatNames = auditoriumStore.seatNames.value
+                                                    seatNames = auditoriumStore.seatNames.value,
+                                                    waitingGuests = auditoriumStore.waitingGuests.value,
+                                                    seatGroups = auditoriumStore.seatGroups.value
                                                 )
                                             }
                                         },
@@ -1007,8 +1146,56 @@ private fun EvangelismoShell(
                                                 viewModel.saveAuditoriumSeats(
                                                     auditoriumStore.seatStatuses.value,
                                                     immediate = true,
-                                                    seatNames = auditoriumStore.seatNames.value
+                                                    seatNames = auditoriumStore.seatNames.value,
+                                                    waitingGuests = auditoriumStore.waitingGuests.value,
+                                                    seatGroups = auditoriumStore.seatGroups.value
                                                 )
+                                            }
+                                        },
+                                        onSetSeatWithGroup = { seatId, status, guestName, groupInfo ->
+                                            if (canEditAuditorium) {
+                                                auditoriumStore.setSeatStatusWithGroup(seatId, status, guestName, groupInfo)
+                                                viewModel.saveAuditoriumSeats(
+                                                    auditoriumStore.seatStatuses.value,
+                                                    immediate = true,
+                                                    seatNames = auditoriumStore.seatNames.value,
+                                                    waitingGuests = auditoriumStore.waitingGuests.value,
+                                                    seatGroups = auditoriumStore.seatGroups.value
+                                                )
+                                            }
+                                        },
+                                        onAddWaitingGuest = { name, status ->
+                                            if (!canRegisterDoorQueue) {
+                                                false
+                                            } else {
+                                                val added = auditoriumStore.addWaitingGuest(name, status)
+                                                if (added != null) {
+                                                    viewModel.saveDoorQueue(auditoriumStore.waitingGuests.value)
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                        },
+                                        onRemoveWaitingGuest = { guestId ->
+                                            if (canRegisterDoorQueue) {
+                                                auditoriumStore.removeWaitingGuest(guestId)
+                                                viewModel.saveDoorQueue(auditoriumStore.waitingGuests.value)
+                                            }
+                                        },
+                                        onAssignWaitingGuest = { guestId, seatId ->
+                                            if (canEditAuditorium) {
+                                                val assigned = auditoriumStore.assignWaitingGuestToSeat(guestId, seatId)
+                                                if (assigned != null) {
+                                                    viewModel.saveAuditoriumSeats(
+                                                        auditoriumStore.seatStatuses.value,
+                                                        immediate = true,
+                                                        seatNames = auditoriumStore.seatNames.value,
+                                                        waitingGuests = auditoriumStore.waitingGuests.value,
+                                                        seatGroups = auditoriumStore.seatGroups.value
+                                                    )
+                                                    viewModel.saveDoorQueue(auditoriumStore.waitingGuests.value)
+                                                }
                                             }
                                         },
                                         onSetRowStatus = { rowLabel, status ->
@@ -1017,7 +1204,9 @@ private fun EvangelismoShell(
                                                 viewModel.saveAuditoriumSeats(
                                                     auditoriumStore.seatStatuses.value,
                                                     immediate = true,
-                                                    seatNames = auditoriumStore.seatNames.value
+                                                    seatNames = auditoriumStore.seatNames.value,
+                                                    waitingGuests = auditoriumStore.waitingGuests.value,
+                                                    seatGroups = auditoriumStore.seatGroups.value
                                                 )
                                             }
                                         },
@@ -1027,17 +1216,82 @@ private fun EvangelismoShell(
                                                 viewModel.saveAuditoriumSeats(
                                                     auditoriumStore.seatStatuses.value,
                                                     immediate = true,
-                                                    seatNames = auditoriumStore.seatNames.value
+                                                    seatNames = auditoriumStore.seatNames.value,
+                                                    waitingGuests = auditoriumStore.waitingGuests.value,
+                                                    seatGroups = auditoriumStore.seatGroups.value
                                                 )
                                             }
                                         },
                                         onResetAll = {
                                             if (canEditAuditorium) {
-                                                auditoriumStore.resetAll()
-                                                viewModel.saveAuditoriumSeats(emptyMap(), immediate = true, seatNames = emptyMap())
+                                                auditoriumStore.resetAll(clearWaitingQueue = true)
+                                                viewModel.saveAuditoriumSeats(
+                                                    emptyMap(),
+                                                    immediate = true,
+                                                    seatNames = emptyMap(),
+                                                    waitingGuests = emptyList(),
+                                                    seatGroups = emptyMap()
+                                                )
+                                                viewModel.saveDoorQueue(emptyList())
                                             }
                                         },
-                                        onBack = { navController.popBackStack() }
+                                        serviceSnapshots = auditoriumSnapshots,
+                                        onAddWaitingGroup = { names, status, groupLabel ->
+                                            if (!canRegisterDoorQueue) {
+                                                0
+                                            } else {
+                                                val added = auditoriumStore.addWaitingGroup(names, status, groupLabel)
+                                                if (added.isNotEmpty()) {
+                                                    viewModel.saveDoorQueue(auditoriumStore.waitingGuests.value)
+                                                }
+                                                added.size
+                                            }
+                                        },
+                                        onAssignWaitingGroup = { guestIds, seatIds ->
+                                            if (!canEditAuditorium) {
+                                                0
+                                            } else {
+                                                val count = auditoriumStore.assignWaitingGroupToSeats(guestIds, seatIds)
+                                                if (count > 0) {
+                                                    viewModel.saveAuditoriumSeats(
+                                                        auditoriumStore.seatStatuses.value,
+                                                        immediate = true,
+                                                        seatNames = auditoriumStore.seatNames.value,
+                                                        waitingGuests = auditoriumStore.waitingGuests.value,
+                                                        seatGroups = auditoriumStore.seatGroups.value
+                                                    )
+                                                    viewModel.saveDoorQueue(auditoriumStore.waitingGuests.value)
+                                                }
+                                                count
+                                            }
+                                        },
+                                        onSaveServiceSnapshot = { title ->
+                                            if (role.isAdminOrAbove) {
+                                                val snapshot = AuditoriumConfig.buildServiceSnapshot(
+                                                    title = title,
+                                                    statuses = auditoriumStore.seatStatuses.value,
+                                                    seatNames = auditoriumStore.seatNames.value,
+                                                    waitingGuests = auditoriumStore.waitingGuests.value
+                                                )
+                                                historyStore.saveSnapshot(snapshot)
+                                            }
+                                        },
+                                        onDeleteServiceSnapshot = { snapshotId ->
+                                            if (role.isAdminOrAbove) {
+                                                historyStore.deleteSnapshot(snapshotId)
+                                            }
+                                        },
+                                        onSendGuestToFollowUp = { name ->
+                                            prefilledRegisterName = name
+                                            navController.navigate(Routes.REGISTER) {
+                                                popUpTo(Routes.REGISTER) { saveState = true }
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onBack = {
+                                            openAuditoriumInDoorMode = false
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -1093,6 +1347,11 @@ private fun EvangelismoShell(
                                 }
                             }
                         }
+                    }
+                    if (showAuditoriumPermissionRevokedOverlay) {
+                        AuditoriumPermissionRevokedDialog(
+                            onDismiss = { showAuditoriumPermissionRevokedOverlay = false }
+                        )
                     }
                 }
             }

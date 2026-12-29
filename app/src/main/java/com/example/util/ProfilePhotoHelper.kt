@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,11 +27,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -133,6 +137,22 @@ object ProfilePhotoHelper {
         }.getOrNull()
     }
 
+    private val avatarCache = LruCache<String, ImageBitmap>(24)
+
+    fun getCachedAvatar(photoBase64: String?): ImageBitmap? {
+        val clean = photoBase64?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return avatarCache.get("${clean.length}_${clean.hashCode()}")
+    }
+
+    fun decodeBase64ToImageBitmapCached(photoBase64: String?): ImageBitmap? {
+        val clean = photoBase64?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val key = "${clean.length}_${clean.hashCode()}"
+        avatarCache.get(key)?.let { return it }
+        return decodeBase64ToBitmap(clean)?.asImageBitmap()?.also { bitmap ->
+            avatarCache.put(key, bitmap)
+        }
+    }
+
     fun initialsForName(name: String): String {
         val parts = name.trim()
             .split(Regex("\\s+"))
@@ -156,8 +176,15 @@ fun MemberAvatar(
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(photoBase64) {
-        ProfilePhotoHelper.decodeBase64ToBitmap(photoBase64)?.asImageBitmap()
+    val cachedBitmap = remember(photoBase64) {
+        ProfilePhotoHelper.getCachedAvatar(photoBase64)
+    }
+    val bitmap by produceState(initialValue = cachedBitmap, photoBase64) {
+        if (value == null && !photoBase64.isNullOrBlank()) {
+            value = withContext(Dispatchers.IO) {
+                ProfilePhotoHelper.decodeBase64ToImageBitmapCached(photoBase64)
+            }
+        }
     }
     val initials = remember(name) { ProfilePhotoHelper.initialsForName(name) }
 
@@ -174,9 +201,10 @@ fun MemberAvatar(
                     .background(containerColor, CircleShape)
                     .border(BorderStroke(1.5.dp, accentColor.copy(alpha = 0.75f)), CircleShape)
             ) {
-                if (bitmap != null) {
+                val resolvedBitmap = bitmap
+                if (resolvedBitmap != null) {
                     Image(
-                        bitmap = bitmap,
+                        bitmap = resolvedBitmap,
                         contentDescription = "Foto de $name",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

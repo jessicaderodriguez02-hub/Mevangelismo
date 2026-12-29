@@ -31,20 +31,33 @@ object WhatsAppHelper {
     fun buildTemplateMessage(
         template: WhatsAppTemplate,
         fullName: String,
-        eventOrService: String
+        eventOrService: String,
+        semillaName: String? = null,
+        semillaAddress: String? = null
     ): String {
         val firstName = fullName.trim()
             .substringBefore(" ")
             .ifBlank { "amigo/a" }
         val eventText = eventOrService.trim().ifBlank { "nuestra reunión" }
+        val cleanSemilla = semillaName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanAddress = semillaAddress?.trim()?.takeIf { it.isNotEmpty() }
+        val semillaLine = buildString {
+            if (cleanSemilla != null) {
+                append(" Te invitamos a nuestra Semilla Hogar «$cleanSemilla»")
+                if (cleanAddress != null) {
+                    append(" ($cleanAddress)")
+                }
+                append(".")
+            }
+        }
 
         return when (template) {
             WhatsAppTemplate.WELCOME ->
-                "¡Hola $firstName! Te saludamos con cariño del equipo de CAPES JUDA. Qué alegría tu decisión de fe en $eventText. Estamos orando por ti y a tu disposición."
+                "¡Hola $firstName! Te saludamos con cariño del equipo de CAPES JUDA. Qué alegría tu decisión de fe en $eventText. Estamos orando por ti y a tu disposición.$semillaLine"
             WhatsAppTemplate.PRAYER ->
                 "¡Hola $firstName! Te saludamos de CAPES JUDA. Seguimos orando por ti esta semana. ¿Hay algún motivo especial por el que podamos orar?"
             WhatsAppTemplate.INVITATION ->
-                "¡Hola $firstName! Nos encantará verte en nuestra próxima reunión de iglesia. Cuenta con nosotros para acompañarte en tus primeros pasos."
+                "¡Hola $firstName! Nos encantará verte en nuestra próxima reunión de iglesia. Cuenta con nosotros para acompañarte en tus primeros pasos.$semillaLine"
         }
     }
 

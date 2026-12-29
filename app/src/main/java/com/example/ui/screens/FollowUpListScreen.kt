@@ -100,7 +100,8 @@ fun FollowUpListScreen(
     availableEvents: List<String> = emptyList(),
     followUpReport: FollowUpReport? = null,
     onFiltersChange: ((DecisionFilters) -> Unit)? = null,
-    onShowFeedback: (String) -> Unit = {}
+    onShowFeedback: (String) -> Unit = {},
+    semillas: List<com.example.model.Semilla> = emptyList()
 ) {
     val cardDateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
     val compactDateFormat = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
@@ -125,10 +126,18 @@ fun FollowUpListScreen(
     }
 
     decisionForWhatsApp?.let { target ->
+        val matchedSemilla = remember(target.semillaId, semillas) {
+            target.semillaId?.let { id -> semillas.firstOrNull { it.id == id } }
+        }
         WhatsAppComposerDialog(
             decision = target,
+            semillaAddress = matchedSemilla?.address,
             onDismiss = { decisionForWhatsApp = null }
         )
+    }
+
+    val overdueCount = remember(effectiveSourceDecisions) {
+        DecisionFiltering.countOverdueFollowUps(effectiveSourceDecisions)
     }
 
     if (showFilterSheet) {
@@ -208,6 +217,40 @@ fun FollowUpListScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
+                if (overdueCount > 0) {
+                    Surface(
+                        onClick = { onStatusFilterChange(FollowUpStatus.NEW) },
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("overdue_followup_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (overdueCount == 1) {
+                                    "1 persona lleva más de 48 h sin contacto. Toca para ver."
+                                } else {
+                                    "$overdueCount personas llevan más de 48 h sin contacto. Toca para ver."
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = filters.searchQuery,
                     onValueChange = onSearchChange,

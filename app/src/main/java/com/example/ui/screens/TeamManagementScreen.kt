@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.Group
@@ -129,6 +130,7 @@ fun TeamManagementScreen(
     ) -> Unit)? = null,
     onUpdateSemillaPermission: ((invite: AuthorizedEmail, allowed: Boolean, existingUid: String?) -> Unit)? = null,
     onUpdateAuditoriumPermission: ((invite: AuthorizedEmail, allowed: Boolean, existingUid: String?) -> Unit)? = null,
+    onUpdateDoorModePermission: ((invite: AuthorizedEmail, allowed: Boolean, existingUid: String?) -> Unit)? = null,
     onShowFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -488,6 +490,11 @@ fun TeamManagementScreen(
                                             onUpdateAuditoriumPermission(invite, allowed, linkedUser?.id)
                                         }
                                     } else null,
+                                    onDoorModePermissionToggle = if (onUpdateDoorModePermission != null) {
+                                        { allowed ->
+                                            onUpdateDoorModePermission(invite, allowed, linkedUser?.id)
+                                        }
+                                    } else null,
                                     onDelete = { inviteToDelete = invite }
                                 )
                             }
@@ -603,18 +610,22 @@ private fun AuthorizedMemberCard(
     onActiveToggle: (Boolean) -> Unit,
     onSemillaPermissionToggle: ((Boolean) -> Unit)? = null,
     onAuditoriumPermissionToggle: ((Boolean) -> Unit)? = null,
+    onDoorModePermissionToggle: ((Boolean) -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val isLeaderRole = invite.parsedRole.isAdminOrAbove
     val isSemillaLeaderRole = invite.parsedRole.isSemillaLeader
+    val isDoorServerRole = invite.parsedRole.isDoorServer
     val avatarAccent = when {
         isLeaderRole -> DawnAmber
         isSemillaLeaderRole -> OliveSage
+        isDoorServerRole -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
     val avatarContainer = when {
         isLeaderRole -> DawnAmberContainer
         isSemillaLeaderRole -> OliveSageContainer
+        isDoorServerRole -> MaterialTheme.colorScheme.tertiaryContainer
         else -> MaterialTheme.colorScheme.primaryContainer
     }
 
@@ -783,6 +794,20 @@ private fun AuthorizedMemberCard(
                         modifier = Modifier.testTag("role_chip_semilla_leader_${invite.email}")
                     )
                     FilterChip(
+                        selected = invite.parsedRole == UserRole.DOOR_SERVER,
+                        enabled = !isSaving && !isCurrentUser,
+                        onClick = {
+                            if (!isCurrentUser && invite.parsedRole != UserRole.DOOR_SERVER) {
+                                onRoleChange(UserRole.DOOR_SERVER)
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.DoorFront, contentDescription = null)
+                        },
+                        label = { Text("Servidor en puerta") },
+                        modifier = Modifier.testTag("role_chip_door_server_${invite.email}")
+                    )
+                    FilterChip(
                         selected = invite.parsedRole == UserRole.LEADER,
                         enabled = !isSaving && !isCurrentUser,
                         onClick = {
@@ -861,7 +886,7 @@ private fun AuthorizedMemberCard(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Permite marcar o reiniciar el Mapa de Sillas",
+                                    text = "Permite marcar, asignar o reiniciar sillas en el Mapa",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -871,6 +896,71 @@ private fun AuthorizedMemberCard(
                                 enabled = !isSaving,
                                 onCheckedChange = onAuditoriumPermissionToggle,
                                 modifier = Modifier.testTag("toggle_auditorium_permission_${invite.email}")
+                            )
+                        }
+                    }
+                }
+                if (!invite.parsedRole.isAdminOrAbove && !invite.parsedRole.isDoorServer && onDoorModePermissionToggle != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DoorFront,
+                                contentDescription = null,
+                                tint = if (invite.canAccessDoorMode) OliveSage else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Modo recepción en puerta",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Habilita el Modo recepción para anotar llegadas y familias",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = invite.canAccessDoorMode,
+                                enabled = !isSaving,
+                                onCheckedChange = onDoorModePermissionToggle,
+                                modifier = Modifier.testTag("toggle_door_mode_permission_${invite.email}")
+                            )
+                        }
+                    }
+                }
+                if (invite.parsedRole.isDoorServer) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DoorFront,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Inicia en Modo recepción para registrar amigos y visitas. Activa el permiso superior si también puede modificar sillas.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }

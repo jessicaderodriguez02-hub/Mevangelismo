@@ -236,6 +236,14 @@ fun CreateTeamMemberDialog(
                 )
 
                 RoleOptionCard(
+                    title = "Servidor en puerta",
+                    description = "Abre directamente en Modo recepción para anotar amigos o visitas al llegar y asignar sillas.",
+                    selected = selectedRole == UserRole.DOOR_SERVER,
+                    onClick = { selectedRole = UserRole.DOOR_SERVER },
+                    modifier = Modifier.testTag("role_option_door_server")
+                )
+
+                RoleOptionCard(
                     title = "Administrador",
                     description = "Acceso total: métricas, semillas, asignación de equipo, CSV y crear usuarios.",
                     selected = selectedRole == UserRole.LEADER,

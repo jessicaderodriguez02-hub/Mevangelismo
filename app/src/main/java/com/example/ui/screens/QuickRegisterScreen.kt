@@ -103,7 +103,9 @@ fun QuickRegisterScreen(
     semillas: List<com.example.model.Semilla> = emptyList(),
     defaultSemillaId: String? = null,
     userRole: UserRole = UserRole.LEADER,
-    hasAdminSemillaPermission: Boolean = false
+    hasAdminSemillaPermission: Boolean = false,
+    prefilledName: String? = null,
+    onConsumePrefilledName: () -> Unit = {}
 ) {
     var selectedType by remember { mutableStateOf(DecisionType.ACCEPTANCE) }
     var fullName by remember { mutableStateOf("") }
@@ -129,6 +131,13 @@ fun QuickRegisterScreen(
     }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(prefilledName) {
+        val incoming = prefilledName?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        fullName = incoming
+        validationError = null
+        onConsumePrefilledName()
+    }
 
     LaunchedEffect(Unit) {
         while (true) {

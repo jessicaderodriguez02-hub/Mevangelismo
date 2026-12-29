@@ -226,9 +226,13 @@ fun DecisionDetailScreen(
                             .padding(innerPadding)
                     )
                 } else {
+                    val liveSemilla = remember(semillas, decision.semillaId) {
+                        decision.semillaId?.let { id -> semillas.firstOrNull { it.id == id } }
+                    }
                     if (showWhatsAppDialog) {
                         WhatsAppComposerDialog(
                             decision = decision,
+                            semillaAddress = liveSemilla?.address,
                             onDismiss = { showWhatsAppDialog = false }
                         )
                     }
@@ -245,9 +249,6 @@ fun DecisionDetailScreen(
                             canRegisterInSemilla -> semillas
                             else -> emptyList()
                         }
-                    }
-                    val liveSemilla = remember(semillas, decision.semillaId) {
-                        decision.semillaId?.let { id -> semillas.firstOrNull { it.id == id } }
                     }
 
                     if (showEditDialog && canEditDecision) {

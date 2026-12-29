@@ -1790,4 +1790,157 @@ test("Mapa de Sillas Auditorio: todos leen; solo Administradores o autorizados (
   await assertFails(superDb.collection("auditorium_maps").doc("main").delete());
 });
 
+test("door_server role and canAccessDoorMode permission rules", async () => {
+  await seedTeam();
+  const now = new Date(Date.now() - 1000);
+  const doorEmail = "puerta@gmail.com";
+  const doorUid = "door_server_001";
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_A_UID, { email: MEMBER_A_EMAIL, email_verified: true }).firestore();
+  const doorDb = testEnv.authenticatedContext(doorUid, { email: doorEmail, email_verified: true }).firestore();
+
+  // Admin crea invitación door_server sin permiso de editar sillas del auditorio
+  await assertSucceeds(
+    adminDb.collection("authorized_emails").doc(doorEmail).set({
+      email: doorEmail,
+      name: "Servidor Puerta",
+      role: "door_server",
+      active: true,
+      canEditAuditorium: false,
+      invitedByUid: ADMIN_UID,
+      invitedByName: "Carlos Admin",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Servidor en puerta crea su perfil coincidiendo con su invitación
+  await assertSucceeds(
+    doorDb.collection("users").doc(doorUid).set({
+      name: "Servidor Puerta",
+      email: doorEmail,
+      role: "door_server",
+      active: true,
+      canRegisterInSemilla: false,
+      canEditAuditorium: false,
+      canAccessDoorMode: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Servidor en puerta SIEMPRE puede registrar amigos/visitas en auditorium_maps/door_queue y leer main
+  await assertSucceeds(
+    doorDb.collection("auditorium_maps").doc("door_queue").set({
+      queueJson: JSON.stringify([{ id: "g1", name: "Pedro Visita", status: "VISIT", createdAtMillis: 1000 }]),
+      updatedByUid: doorUid,
+      updatedByName: "Servidor Puerta",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(doorDb.collection("auditorium_maps").doc("door_queue").get());
+  await assertSucceeds(doorDb.collection("auditorium_maps").doc("main").get());
+
+  // Servidor en puerta NO puede modificar auditorium_maps/main sin canEditAuditorium
+  await assertFails(
+    doorDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ A1_1: "FRIENDS" }),
+      updatedByUid: doorUid,
+      updatedByName: "Servidor Puerta",
+      updatedAt: now,
+    })
+  );
+
+  // Servidor en puerta NO puede auto-otorgarse canEditAuditorium
+  await assertFails(
+    doorDb.collection("users").doc(doorUid).update({
+      canEditAuditorium: true,
+      updatedAt: now,
+    })
+  );
+
+  // Servidor en puerta NO puede acceder al chat de anuncios ni crear decisiones
+  await assertFails(doorDb.collection("announcements").get());
+  await assertFails(
+    doorDb.collection("decisions").doc("dec_door_blocked").set({
+      fullName: "Intento Bloqueado",
+      phone: "5551234567",
+      decisionType: "ACCEPTANCE",
+      eventOrService: "Culto",
+      registeredByUid: doorUid,
+      registeredByName: "Servidor Puerta",
+      followUpStatus: "NEW",
+      followUpNotes: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin otorga canEditAuditorium en batch -> Servidor en puerta ahora SÍ puede modificar auditorium_maps/main
+  const grantDoorAuditorium = adminDb.batch();
+  grantDoorAuditorium.update(adminDb.collection("authorized_emails").doc(doorEmail), {
+    canEditAuditorium: true,
+    updatedAt: now,
+  });
+  grantDoorAuditorium.update(adminDb.collection("users").doc(doorUid), {
+    canEditAuditorium: true,
+    updatedAt: now,
+  });
+  await assertSucceeds(grantDoorAuditorium.commit());
+
+  await assertSucceeds(
+    doorDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ A1_1: "FRIENDS" }),
+      updatedByUid: doorUid,
+      updatedByName: "Servidor Puerta",
+      updatedAt: now,
+    })
+  );
+
+  // Colaborador NO puede auto-otorgarse canAccessDoorMode
+  await assertFails(
+    memberDb.collection("users").doc(MEMBER_A_UID).update({
+      canAccessDoorMode: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    memberDb.collection("authorized_emails").doc(MEMBER_A_EMAIL).update({
+      canAccessDoorMode: true,
+      updatedAt: now,
+    })
+  );
+
+  // Admin otorga solo canAccessDoorMode en batch -> Colaborador puede registrar en door_queue, pero NO modificar main
+  const grantDoor = adminDb.batch();
+  grantDoor.update(adminDb.collection("authorized_emails").doc(MEMBER_A_EMAIL), {
+    canAccessDoorMode: true,
+    updatedAt: now,
+  });
+  grantDoor.update(adminDb.collection("users").doc(MEMBER_A_UID), {
+    canAccessDoorMode: true,
+    updatedAt: now,
+  });
+  await assertSucceeds(grantDoor.commit());
+
+  await assertSucceeds(
+    memberDb.collection("auditorium_maps").doc("door_queue").set({
+      queueJson: JSON.stringify([{ id: "g2", name: "Marta Amiga", status: "FRIENDS", createdAtMillis: 2000 }]),
+      updatedByUid: MEMBER_A_UID,
+      updatedByName: "Ana Colaboradora",
+      updatedAt: now,
+    })
+  );
+
+  await assertFails(
+    memberDb.collection("auditorium_maps").doc("main").set({
+      seatsJson: JSON.stringify({ B1_2: "VISIT" }),
+      updatedByUid: MEMBER_A_UID,
+      updatedByName: "Ana Colaboradora",
+      updatedAt: now,
+    })
+  );
+});
+
 

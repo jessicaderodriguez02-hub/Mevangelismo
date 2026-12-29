@@ -44,16 +44,19 @@ import com.example.util.WhatsAppTemplate
 fun WhatsAppComposerDialog(
     decision: Decision,
     onDismiss: () -> Unit,
-    onError: (String) -> Unit = {}
+    onError: (String) -> Unit = {},
+    semillaAddress: String? = null
 ) {
     val context = LocalContext.current
     var selectedTemplate by remember(decision.id) { mutableStateOf(WhatsAppTemplate.WELCOME) }
-    var messageText by remember(decision.id) {
+    var messageText by remember(decision.id, semillaAddress) {
         mutableStateOf(
             WhatsAppHelper.buildTemplateMessage(
                 template = WhatsAppTemplate.WELCOME,
                 fullName = decision.fullName,
-                eventOrService = decision.eventOrService
+                eventOrService = decision.eventOrService,
+                semillaName = decision.semillaName,
+                semillaAddress = semillaAddress
             )
         )
     }
@@ -101,7 +104,9 @@ fun WhatsAppComposerDialog(
                                 messageText = WhatsAppHelper.buildTemplateMessage(
                                     template = template,
                                     fullName = decision.fullName,
-                                    eventOrService = decision.eventOrService
+                                    eventOrService = decision.eventOrService,
+                                    semillaName = decision.semillaName,
+                                    semillaAddress = semillaAddress
                                 )
                             },
                             label = { Text(template.label) },

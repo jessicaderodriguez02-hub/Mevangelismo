@@ -106,11 +106,13 @@ class EvangelismRepository(
             var invitePhoto: String? = null
             var inviteCanRegisterInSemilla = false
             var inviteCanEditAuditorium = false
+            var inviteCanAccessDoorMode = false
 
             if (isSuperAdmin) {
                 expectedRole = UserRole.SUPER_ADMIN
                 inviteCanRegisterInSemilla = true
                 inviteCanEditAuditorium = true
+                inviteCanAccessDoorMode = true
                 // Mantener oculto al Super Administrador: no dejar registro en authorized_emails
                 runCatching {
                     db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower).delete().await()
@@ -143,10 +145,12 @@ class EvangelismRepository(
                 expectedRole = when (UserRole.fromRaw(inviteRoleRaw)) {
                     UserRole.LEADER -> UserRole.LEADER
                     UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
+                    UserRole.DOOR_SERVER -> UserRole.DOOR_SERVER
                     else -> UserRole.MEMBER
                 }
                 inviteCanRegisterInSemilla = inviteSnap.getBoolean("canRegisterInSemilla") == true
                 inviteCanEditAuditorium = inviteSnap.getBoolean("canEditAuditorium") == true
+                inviteCanAccessDoorMode = inviteSnap.getBoolean("canAccessDoorMode") == true
                 val invitedName = inviteSnap.getString("name")?.trim()
                 if (!invitedName.isNullOrBlank() && user.displayName.isNullOrBlank()) {
                     preferredName = invitedName.take(100)
@@ -167,6 +171,7 @@ class EvangelismRepository(
                     "active" to true,
                     "canRegisterInSemilla" to inviteCanRegisterInSemilla,
                     "canEditAuditorium" to inviteCanEditAuditorium,
+                    "canAccessDoorMode" to inviteCanAccessDoorMode,
                     "phone" to invitePhone,
                     "whatsapp" to inviteWhatsapp,
                     "photoBase64" to invitePhoto,
@@ -185,6 +190,7 @@ class EvangelismRepository(
                             active = true,
                             canRegisterInSemilla = inviteCanRegisterInSemilla,
                             canEditAuditorium = inviteCanEditAuditorium,
+                            canAccessDoorMode = inviteCanAccessDoorMode,
                             phone = invitePhone,
                             whatsapp = inviteWhatsapp,
                             photoBase64 = invitePhoto,
@@ -216,6 +222,7 @@ class EvangelismRepository(
                 !existing.active ||
                 (!isSuperAdmin && existing.canRegisterInSemilla != inviteCanRegisterInSemilla) ||
                 (!isSuperAdmin && existing.canEditAuditorium != inviteCanEditAuditorium) ||
+                (!isSuperAdmin && existing.canAccessDoorMode != inviteCanAccessDoorMode) ||
                 (existing.phone == null && invitePhone != null) ||
                 (existing.whatsapp == null && inviteWhatsapp != null) ||
                 (existing.photoBase64 == null && invitePhoto != null)
@@ -232,6 +239,9 @@ class EvangelismRepository(
                 if (!isSuperAdmin && existing.canEditAuditorium != inviteCanEditAuditorium) {
                     updates["canEditAuditorium"] = inviteCanEditAuditorium
                 }
+                if (!isSuperAdmin && existing.canAccessDoorMode != inviteCanAccessDoorMode) {
+                    updates["canAccessDoorMode"] = inviteCanAccessDoorMode
+                }
                 if (existing.phone == null && invitePhone != null) updates["phone"] = invitePhone
                 if (existing.whatsapp == null && inviteWhatsapp != null) updates["whatsapp"] = inviteWhatsapp
                 if (existing.photoBase64 == null && invitePhoto != null) updates["photoBase64"] = invitePhoto
@@ -245,6 +255,7 @@ class EvangelismRepository(
                             active = true,
                             canRegisterInSemilla = if (isSuperAdmin) true else inviteCanRegisterInSemilla,
                             canEditAuditorium = if (isSuperAdmin) true else inviteCanEditAuditorium,
+                            canAccessDoorMode = if (isSuperAdmin) true else inviteCanAccessDoorMode,
                             phone = resolvedPhone,
                             whatsapp = resolvedWhatsapp,
                             photoBase64 = resolvedPhoto
@@ -336,7 +347,15 @@ class EvangelismRepository(
             db.collection(AUTHORIZED_EMAILS_COLLECTION)
         } else {
             db.collection(AUTHORIZED_EMAILS_COLLECTION)
-                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.SEMILLA_LEADER.value, UserRole.MEMBER.value))
+                .whereIn(
+                    "role",
+                    listOf(
+                        UserRole.LEADER.value,
+                        UserRole.SEMILLA_LEADER.value,
+                        UserRole.DOOR_SERVER.value,
+                        UserRole.MEMBER.value
+                    )
+                )
         }
         emitAll(
             query
@@ -378,7 +397,15 @@ class EvangelismRepository(
             db.collection(USERS_COLLECTION)
         } else {
             db.collection(USERS_COLLECTION)
-                .whereIn("role", listOf(UserRole.LEADER.value, UserRole.SEMILLA_LEADER.value, UserRole.MEMBER.value))
+                .whereIn(
+                    "role",
+                    listOf(
+                        UserRole.LEADER.value,
+                        UserRole.SEMILLA_LEADER.value,
+                        UserRole.DOOR_SERVER.value,
+                        UserRole.MEMBER.value
+                    )
+                )
         }
         emitAll(
             query
@@ -537,6 +564,7 @@ class EvangelismRepository(
             val safeRole = when (role) {
                 UserRole.LEADER -> UserRole.LEADER
                 UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
+                UserRole.DOOR_SERVER -> UserRole.DOOR_SERVER
                 else -> UserRole.MEMBER
             }
             val cleanAuthor = invitedByName.trim().ifBlank { "Administrador" }.take(100)
@@ -698,6 +726,7 @@ class EvangelismRepository(
             val safeRole = when (newRole) {
                 UserRole.LEADER -> UserRole.LEADER
                 UserRole.SEMILLA_LEADER -> UserRole.SEMILLA_LEADER
+                UserRole.DOOR_SERVER -> UserRole.DOOR_SERVER
                 else -> UserRole.MEMBER
             }
             val isSelf = !actorEmail.isNullOrBlank() && emailLower == actorEmail && actorEmail != SUPER_ADMIN_EMAIL
@@ -800,6 +829,44 @@ class EvangelismRepository(
             }
             val payload = mapOf(
                 "canEditAuditorium" to allowed,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existingUserUid.isNullOrBlank()) {
+                val batch = db.batch()
+                batch.update(db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower), payload)
+                batch.update(db.collection(USERS_COLLECTION).document(existingUserUid), payload)
+                batch.commit().awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            } else {
+                db.collection(AUTHORIZED_EMAILS_COLLECTION).document(emailLower)
+                    .update(payload)
+                    .awaitWithTimeout(2500L, OperationType.UPDATE, invitePath)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, invitePath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Concede o revoca el permiso para que un Líder de Semilla o Colaborador use el Modo recepción en puerta.
+     */
+    suspend fun updateDoorModePermission(
+        invite: AuthorizedEmail,
+        allowed: Boolean,
+        existingUserUid: String?
+    ): Result<Unit> {
+        val emailLower = invite.email.trim().lowercase()
+        val invitePath = "$AUTHORIZED_EMAILS_COLLECTION/$emailLower"
+        return try {
+            requireUserId()
+            require(emailLower != SUPER_ADMIN_EMAIL) {
+                "No es posible modificar este acceso."
+            }
+            val payload = mapOf(
+                "canAccessDoorMode" to allowed,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!existingUserUid.isNullOrBlank()) {

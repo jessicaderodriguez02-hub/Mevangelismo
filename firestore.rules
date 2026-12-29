@@ -109,9 +109,21 @@ service cloud.firestore {
     function canEditAuditorium() {
       return isActiveLeader() || (
         hasValidTeamUser()
-        && currentUserRole() in ['semilla_leader', 'member']
+        && currentUserRole() in ['semilla_leader', 'door_server', 'member']
         && get(userDocPath()).data.get('canEditAuditorium', false) == true
         && get(inviteDocPath(authEmailLower())).data.get('canEditAuditorium', false) == true
+      );
+    }
+
+    // Verifica si el usuario puede registrar amigos y visitas en Modo recepción (/auditorium_maps/door_queue)
+    function canRegisterDoorQueue() {
+      return canEditAuditorium() || (
+        hasValidTeamUser() && (
+          currentUserRole() == 'door_server' ||
+          (currentUserRole() in ['semilla_leader', 'member']
+            && get(userDocPath()).data.get('canAccessDoorMode', false) == true
+            && get(inviteDocPath(authEmailLower())).data.get('canAccessDoorMode', false) == true)
+        )
       );
     }
 
@@ -126,9 +138,9 @@ service cloud.firestore {
         && isOwnerOfSemillaData(get(/databases/$(database)/documents/semillas/$(semillaId)).data);
     }
 
-    // Cualquier integrante autorizado (Super Admin, Administrador, Líder de Semilla o Colaborador activo)
+    // Cualquier integrante autorizado (Super Admin, Administrador, Líder de Semilla, Servidor en puerta o Colaborador activo)
     function isAuthorizedTeamMember() {
-      return isSuperAdmin() || (hasValidTeamUser() && currentUserRole() in ['leader', 'semilla_leader', 'member', 'super_admin']);
+      return isSuperAdmin() || (hasValidTeamUser() && currentUserRole() in ['leader', 'semilla_leader', 'door_server', 'member', 'super_admin']);
     }
 
     // Acceso exclusivo al chat de anuncios: Super Admin, Administradores y Líderes de Semilla
@@ -142,10 +154,11 @@ service cloud.firestore {
     function isValidInvite(data) {
       return isValidEmailKey(data.email)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
-        && data.role in ['super_admin', 'leader', 'semilla_leader', 'member']
+        && data.role in ['super_admin', 'leader', 'semilla_leader', 'door_server', 'member']
         && data.active is bool
         && (!('canRegisterInSemilla' in data) || data.canRegisterInSemilla is bool)
         && (!('canEditAuditorium' in data) || data.canEditAuditorium is bool)
+        && (!('canAccessDoorMode' in data) || data.canAccessDoorMode is bool)
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
         && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
@@ -158,10 +171,11 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
-        && data.role in ['super_admin', 'leader', 'semilla_leader', 'member']
+        && data.role in ['super_admin', 'leader', 'semilla_leader', 'door_server', 'member']
         && data.active is bool
         && (!('canRegisterInSemilla' in data) || data.canRegisterInSemilla is bool)
         && (!('canEditAuditorium' in data) || data.canEditAuditorium is bool)
+        && (!('canAccessDoorMode' in data) || data.canAccessDoorMode is bool)
         && (!('phone' in data) || (data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() >= 5 && data.whatsapp.size() <= 30))
         && (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 100000))
@@ -182,6 +196,13 @@ service cloud.firestore {
 
     function isValidAuditoriumMap(data) {
       return data.seatsJson is string && data.seatsJson.size() >= 2 && data.seatsJson.size() <= 20000
+        && data.updatedByUid is string && isValidId(data.updatedByUid)
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDoorQueueMap(data) {
+      return data.queueJson is string && data.queueJson.size() >= 2 && data.queueJson.size() <= 20000
         && data.updatedByUid is string && isValidId(data.updatedByUid)
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 100
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -255,18 +276,18 @@ service cloud.firestore {
       );
 
       allow list: if isSuperAdmin() || (
-        isActiveLeader() && resource.data.role in ['leader', 'semilla_leader', 'member']
+        isActiveLeader() && resource.data.role in ['leader', 'semilla_leader', 'door_server', 'member']
       );
 
       allow create: if isValidEmailKey(emailKey)
         && incoming().keys().hasAll(['email', 'name', 'role', 'active', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'phone', 'whatsapp', 'photoBase64', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['email', 'name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'canAccessDoorMode', 'phone', 'whatsapp', 'photoBase64', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt'])
         && isValidInvite(incoming())
         && incoming().email == emailKey
         && incoming().invitedByUid == request.auth.uid
         && (
           (isSuperAdmin() && emailKey == 'wilfredorb@gmail.com' && incoming().role == 'super_admin' && incoming().active == true) ||
-          (isActiveLeader() && emailKey != 'wilfredorb@gmail.com' && incoming().role in ['leader', 'semilla_leader', 'member'])
+          (isActiveLeader() && emailKey != 'wilfredorb@gmail.com' && incoming().role in ['leader', 'semilla_leader', 'door_server', 'member'])
         );
 
       allow update: if isValidEmailKey(emailKey)
@@ -276,11 +297,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().invitedByUid == existing().invitedByUid
         && incoming().invitedByName == existing().invitedByName
-        && incoming().role in ['leader', 'semilla_leader', 'member']
+        && incoming().role in ['leader', 'semilla_leader', 'door_server', 'member']
         && (
           (isActiveLeader()
             && (isSuperAdmin() || emailKey != authEmailLower() || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'canAccessDoorMode', 'phone', 'whatsapp', 'photoBase64', 'updatedAt'])) ||
           (hasVerifiedEmail()
             && authEmailLower() == emailKey
             && existing().active == true
@@ -305,11 +326,11 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && (
         request.auth.uid == userId ||
         isSuperAdmin() ||
-        (isActiveLeader() && existing().role in ['leader', 'semilla_leader', 'member'])
+        (isActiveLeader() && existing().role in ['leader', 'semilla_leader', 'door_server', 'member'])
       );
 
       allow list: if isSuperAdmin() || (
-        isActiveLeader() && resource.data.role in ['leader', 'semilla_leader', 'member']
+        isActiveLeader() && resource.data.role in ['leader', 'semilla_leader', 'door_server', 'member']
       );
 
       allow create: if isSignedIn()
@@ -317,7 +338,7 @@ service cloud.firestore {
         && request.auth.uid == userId
         && hasVerifiedEmail()
         && incoming().keys().hasAll(['name', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'phone', 'whatsapp', 'photoBase64', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['name', 'email', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'canAccessDoorMode', 'phone', 'whatsapp', 'photoBase64', 'createdAt', 'updatedAt'])
         && isValidUser(incoming())
         && incoming().email.lower() == authEmailLower()
         && incoming().active == true
@@ -325,9 +346,10 @@ service cloud.firestore {
           (isSuperAdmin() && incoming().role == 'super_admin') ||
           (hasActiveInvite()
             && incoming().role == inviteRole()
-            && incoming().role in ['leader', 'semilla_leader', 'member']
+            && incoming().role in ['leader', 'semilla_leader', 'door_server', 'member']
             && incoming().get('canRegisterInSemilla', false) == get(inviteDocPath(authEmailLower())).data.get('canRegisterInSemilla', false)
-            && incoming().get('canEditAuditorium', false) == get(inviteDocPath(authEmailLower())).data.get('canEditAuditorium', false))
+            && incoming().get('canEditAuditorium', false) == get(inviteDocPath(authEmailLower())).data.get('canEditAuditorium', false)
+            && incoming().get('canAccessDoorMode', false) == get(inviteDocPath(authEmailLower())).data.get('canAccessDoorMode', false))
         );
 
       allow update: if isSignedIn()
@@ -342,22 +364,23 @@ service cloud.firestore {
             && incoming().role == 'super_admin'
             && incoming().active == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt'])) ||
-          // Líder/Admin gestiona rol, acceso, permiso de semilla y contacto de otros integrantes o propio contacto/lectura de chat
+          // Líder/Admin gestiona rol, acceso, permisos y contacto de otros integrantes o propio contacto/lectura de chat
           (isActiveLeader()
             && existing().email.lower() != 'wilfredorb@gmail.com'
-            && incoming().role in ['leader', 'semilla_leader', 'member']
+            && incoming().role in ['leader', 'semilla_leader', 'door_server', 'member']
             && (isSuperAdmin() || request.auth.uid != userId || incoming().role == existing().role)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'canAccessDoorMode', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt'])
             && (request.auth.uid == userId || !incoming().diff(existing()).affectedKeys().hasAny(['lastChatReadAtMillis']))) ||
           // Integrante autorizado sincroniza su rol/permiso desde su invitación activa o edita su nombre/contacto/lectura de chat
           (request.auth.uid == userId
             && hasActiveInvite()
             && incoming().role == inviteRole()
-            && incoming().role in ['leader', 'semilla_leader', 'member']
+            && incoming().role in ['leader', 'semilla_leader', 'door_server', 'member']
             && incoming().active == true
             && incoming().get('canRegisterInSemilla', false) == get(inviteDocPath(authEmailLower())).data.get('canRegisterInSemilla', false)
             && incoming().get('canEditAuditorium', false) == get(inviteDocPath(authEmailLower())).data.get('canEditAuditorium', false)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt']))
+            && incoming().get('canAccessDoorMode', false) == get(inviteDocPath(authEmailLower())).data.get('canAccessDoorMode', false)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canRegisterInSemilla', 'canEditAuditorium', 'canAccessDoorMode', 'phone', 'whatsapp', 'photoBase64', 'lastChatReadAtMillis', 'updatedAt']))
         );
 
       allow delete: if isValidId(userId)
@@ -578,20 +601,29 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 9. MAPA DE SILLAS - AUDITORIO: /auditorium_maps/{mapId}
+    // 9. MAPA DE SILLAS Y RECEPCIÓN EN PUERTA: /auditorium_maps/{mapId}
     // =========================================================================
-    // Visible y descargable/imprimible/compartible por todos los roles autorizados.
-    // Solo Administradores o Líderes de Semilla / Colaboradores con permiso explícito pueden modificarlo.
+    // - main: Visible por todo el equipo; solo Administradores o usuarios con canEditAuditorium=true pueden editar sillas.
+    // - door_queue: Lista en espera de amigos/visitas; editable por Servidor en puerta, usuarios con Modo recepción o canEditAuditorium.
     match /auditorium_maps/{mapId} {
-      allow get: if mapId == 'main' && isAuthorizedTeamMember();
+      allow get: if mapId in ['main', 'door_queue'] && isAuthorizedTeamMember();
       allow list: if false;
 
-      allow create, update: if mapId == 'main'
+      allow create, update: if (
+        mapId == 'main'
         && canEditAuditorium()
         && incoming().keys().hasAll(['seatsJson', 'updatedByUid', 'updatedByName', 'updatedAt'])
         && incoming().keys().hasOnly(['seatsJson', 'updatedByUid', 'updatedByName', 'updatedAt'])
         && isValidAuditoriumMap(incoming())
-        && incoming().updatedByUid == request.auth.uid;
+        && incoming().updatedByUid == request.auth.uid
+      ) || (
+        mapId == 'door_queue'
+        && canRegisterDoorQueue()
+        && incoming().keys().hasAll(['queueJson', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && incoming().keys().hasOnly(['queueJson', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && isValidDoorQueueMap(incoming())
+        && incoming().updatedByUid == request.auth.uid
+      );
 
       allow delete: if false;
     }

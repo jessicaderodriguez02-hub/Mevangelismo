@@ -120,7 +120,7 @@ fun AuthScreen(
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
-        kotlinx.coroutines.delay(350L)
+        kotlinx.coroutines.delay(1200L)
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager.value,

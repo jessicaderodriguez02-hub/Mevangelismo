@@ -22,6 +22,7 @@ import com.example.model.AuditoriumConfig
 import com.example.model.AuditoriumSide
 import com.example.model.NamedFriendSeat
 import com.example.model.SeatStatus
+import com.example.model.WaitingGuest
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -48,7 +49,8 @@ object AuditoriumPdfPrinter {
         context: Context,
         seatStatuses: Map<String, SeatStatus>,
         churchName: String = "CAPES JUDA",
-        seatNames: Map<String, String> = emptyMap()
+        seatNames: Map<String, String> = emptyMap(),
+        waitingGuests: List<WaitingGuest> = emptyList()
     ) {
         val printManager = context.getSystemService(PrintManager::class.java) ?: return
         val jobName = "$churchName - Mapa de Sillas Auditorio"
@@ -63,7 +65,8 @@ object AuditoriumPdfPrinter {
             AuditoriumPrintAdapter(
                 churchName = churchName,
                 seatStatuses = seatStatuses.toMap(),
-                seatNames = seatNames.toMap()
+                seatNames = seatNames.toMap(),
+                waitingGuests = waitingGuests.toList()
             ),
             attributes
         )
@@ -76,7 +79,8 @@ object AuditoriumPdfPrinter {
         context: Context,
         seatStatuses: Map<String, SeatStatus>,
         churchName: String = "CAPES JUDA",
-        seatNames: Map<String, String> = emptyMap()
+        seatNames: Map<String, String> = emptyMap(),
+        waitingGuests: List<WaitingGuest> = emptyList()
     ): File {
         val outDir = File(context.cacheDir, SHARED_PDF_DIR).apply { mkdirs() }
         val file = File(outDir, SHARED_PDF_FILENAME)
@@ -88,7 +92,7 @@ object AuditoriumPdfPrinter {
             document.finishPage(page)
 
             val namedGuests = AuditoriumConfig.namedGuestsList(seatStatuses, seatNames)
-            drawFriendsDirectoryPages(document, churchName, namedGuests)
+            drawFriendsDirectoryPages(document, churchName, namedGuests, waitingGuests)
 
             FileOutputStream(file).use { out ->
                 document.writeTo(out)
@@ -107,7 +111,8 @@ object AuditoriumPdfPrinter {
         pdfFile: File,
         seatStatuses: Map<String, SeatStatus>,
         churchName: String = "CAPES JUDA",
-        seatNames: Map<String, String> = emptyMap()
+        seatNames: Map<String, String> = emptyMap(),
+        waitingGuests: List<WaitingGuest> = emptyList()
     ): Intent {
         val summary = AuditoriumConfig.calculateSummary(seatStatuses)
         val namedFriends = AuditoriumConfig.namedFriendsList(seatStatuses, seatNames)
@@ -137,9 +142,22 @@ object AuditoriumPdfPrinter {
                 shown.forEach { visit ->
                     append("\n• ${visit.rowLabel}-${visit.seatNumber}: ${visit.name}")
                 }
+                remainingBudget = (remainingBudget - shown.size).coerceAtLeast(0)
                 val extra = namedVisits.size - shown.size
                 if (extra > 0) {
                     append("\n• ... y $extra más en el PDF")
+                }
+            }
+            if (waitingGuests.isNotEmpty()) {
+                append("\n\nEn espera en puerta (${waitingGuests.size}):")
+                val shown = waitingGuests.take(remainingBudget.coerceAtLeast(5))
+                shown.forEach { guest ->
+                    val typeLabel = if (guest.status == SeatStatus.VISIT) "Visita" else "Amigo"
+                    append("\n• [$typeLabel] ${guest.name}")
+                }
+                val extra = waitingGuests.size - shown.size
+                if (extra > 0) {
+                    append("\n• ... y $extra más")
                 }
             }
         }
@@ -161,9 +179,10 @@ object AuditoriumPdfPrinter {
         pdfFile: File,
         seatStatuses: Map<String, SeatStatus>,
         churchName: String = "CAPES JUDA",
-        seatNames: Map<String, String> = emptyMap()
+        seatNames: Map<String, String> = emptyMap(),
+        waitingGuests: List<WaitingGuest> = emptyList()
     ) {
-        val sendIntent = buildSharePdfIntent(context, pdfFile, seatStatuses, churchName, seatNames)
+        val sendIntent = buildSharePdfIntent(context, pdfFile, seatStatuses, churchName, seatNames, waitingGuests)
         val chooser = Intent.createChooser(sendIntent, "Compartir Mapa de Sillas (PDF)").apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -176,11 +195,12 @@ object AuditoriumPdfPrinter {
     private class AuditoriumPrintAdapter(
         private val churchName: String,
         private val seatStatuses: Map<String, SeatStatus>,
-        private val seatNames: Map<String, String>
+        private val seatNames: Map<String, String>,
+        private val waitingGuests: List<WaitingGuest> = emptyList()
     ) : PrintDocumentAdapter() {
 
         private val namedGuests = AuditoriumConfig.namedGuestsList(seatStatuses, seatNames)
-        private val totalPages = 1 + friendsPageCount(namedGuests.size)
+        private val totalPages = 1 + friendsPageCount(namedGuests.size + waitingGuests.size)
 
         override fun onLayout(
             oldAttributes: PrintAttributes?,
@@ -217,7 +237,7 @@ object AuditoriumPdfPrinter {
                 drawWhiteReportPage(page.canvas, churchName, seatStatuses, seatNames)
                 document.finishPage(page)
 
-                drawFriendsDirectoryPages(document, churchName, namedGuests)
+                drawFriendsDirectoryPages(document, churchName, namedGuests, waitingGuests)
 
                 FileOutputStream(destination.fileDescriptor).use { out ->
                     document.writeTo(out)
@@ -465,13 +485,29 @@ object AuditoriumPdfPrinter {
         )
     }
 
+    private data class DirectoryRow(
+        val seatLabel: String,
+        val name: String,
+        val status: SeatStatus,
+        val isUnassigned: Boolean
+    )
+
     private fun drawFriendsDirectoryPages(
         document: PdfDocument,
         churchName: String,
-        namedFriends: List<NamedFriendSeat>
+        namedFriends: List<NamedFriendSeat>,
+        waitingGuests: List<WaitingGuest> = emptyList()
     ) {
-        if (namedFriends.isEmpty()) return
-        val chunks = namedFriends.chunked(FRIENDS_PER_PAGE)
+        val entries = buildList {
+            namedFriends.forEach { g ->
+                add(DirectoryRow("${g.rowLabel}-${g.seatNumber}", g.name, g.status, isUnassigned = false))
+            }
+            waitingGuests.forEach { w ->
+                add(DirectoryRow("Sin asignar", w.name, w.status, isUnassigned = true))
+            }
+        }
+        if (entries.isEmpty()) return
+        val chunks = entries.chunked(FRIENDS_PER_PAGE)
         val dateStr = SimpleDateFormat("d 'de' MMMM yyyy · h:mm a", Locale.forLanguageTag("es"))
             .format(Date())
 
@@ -502,6 +538,11 @@ object AuditoriumPdfPrinter {
             textSize = 8.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
+        val unassignedBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B45309")
+            textSize = 7.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
             textSize = 8.8f
@@ -514,26 +555,47 @@ object AuditoriumPdfPrinter {
         val zebraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#F8FAFC")
         }
+        val unassignedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFFBEB")
+        }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 0.7f
             color = Color.parseColor("#CBD5E1")
         }
 
-        val hasFriends = namedFriends.any { it.status == SeatStatus.FRIENDS }
-        val hasVisits = namedFriends.any { it.status == SeatStatus.VISIT }
+        val hasFriends = entries.any { it.status == SeatStatus.FRIENDS }
+        val hasVisits = entries.any { it.status == SeatStatus.VISIT }
+        val hasOccupied = entries.any { it.status == SeatStatus.OCCUPIED }
+        val unassignedCount = waitingGuests.size
         val headingLabel = when {
+            hasOccupied && (hasFriends || hasVisits) -> "Lista de Personas Identificadas"
+            hasOccupied -> "Lista de Sillas Ocupadas Identificadas"
             hasFriends && hasVisits -> "Lista de Amigos y Visitas Identificados"
             hasVisits -> "Lista de Visitas Identificadas"
             else -> "Lista de Amigos Identificados"
         }
-        val subtitleLabel = when {
-            hasFriends && hasVisits -> "Asignación de nombres para sillas verdes (Amigos) y moradas (Visitas)."
-            hasVisits -> "Asignación de nombres para sillas marcadas en morado (Visita)."
-            else -> "Asignación de nombres para sillas marcadas en verde (Amigos)."
+        val subtitleLabel = buildString {
+            append(
+                when {
+                    hasOccupied && (hasFriends || hasVisits) -> "Asignación de nombres para sillas rojas (Ocupada), verdes (Amigos) y moradas (Visitas)."
+                    hasOccupied -> "Asignación de nombres para sillas marcadas en rojo (Ocupada)."
+                    hasFriends && hasVisits -> "Asignación de nombres para sillas verdes (Amigos) y moradas (Visitas)."
+                    hasVisits -> "Asignación de nombres para sillas marcadas en morado (Visita)."
+                    else -> "Asignación de nombres para sillas marcadas en verde (Amigos)."
+                }
+            )
+            if (unassignedCount > 0) {
+                append(" Incluye $unassignedCount sin asiento asignado.")
+            }
         }
         val visitBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#6D28D9")
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val occupiedBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B91C1C")
             textSize = 8.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -547,7 +609,7 @@ object AuditoriumPdfPrinter {
             canvas.drawColor(Color.WHITE)
             val suffix = if (chunks.size > 1) " (parte ${pageIdx + 1}/${chunks.size})" else ""
             canvas.drawText(
-                "$churchName · $headingLabel (${namedFriends.size})$suffix",
+                "$churchName · $headingLabel (${entries.size})$suffix",
                 marginX,
                 38f,
                 titlePaint
@@ -574,7 +636,7 @@ object AuditoriumPdfPrinter {
                 val headerRect = RectF(colLeft, tableTop, colRight, tableTop + headerHeight)
                 canvas.drawRoundRect(headerRect, 4f, 4f, headerBgPaint)
                 canvas.drawText("SILLA", colLeft + 8f, tableTop + 14f, headerTextPaint)
-                canvas.drawText("NOMBRE", colLeft + 46f, tableTop + 14f, headerTextPaint)
+                canvas.drawText("NOMBRE", colLeft + 58f, tableTop + 14f, headerTextPaint)
                 headerTextPaint.textAlign = Paint.Align.RIGHT
                 canvas.drawText("TIPO", colRight - 8f, tableTop + 14f, headerTextPaint)
                 headerTextPaint.textAlign = Paint.Align.LEFT
@@ -585,21 +647,39 @@ object AuditoriumPdfPrinter {
                     val rowIdx = i - start
                     val guest = pageFriends[i]
                     val isVisit = guest.status == SeatStatus.VISIT
+                    val isOccupied = guest.status == SeatStatus.OCCUPIED
                     val yTop = tableTop + headerHeight + rowIdx * rowHeight
                     val rowRect = RectF(colLeft, yTop, colRight, yTop + rowHeight)
-                    if (rowIdx % 2 == 1) {
+                    if (guest.isUnassigned) {
+                        canvas.drawRect(rowRect, unassignedBgPaint)
+                    } else if (rowIdx % 2 == 1) {
                         canvas.drawRect(rowRect, zebraPaint)
                     }
                     canvas.drawLine(colLeft, yTop + rowHeight, colRight, yTop + rowHeight, borderPaint)
 
                     val baselineY = yTop + 14f
-                    val badgePaint = if (isVisit) visitBadgePaint else seatBadgePaint
-                    canvas.drawText("${guest.rowLabel}-${guest.seatNumber}", colLeft + 8f, baselineY, badgePaint)
-                    val maxNameWidth = (colWidth - 96f).coerceAtLeast(40f)
+                    val badgePaint = when {
+                        guest.isUnassigned -> unassignedBadgePaint
+                        isVisit -> visitBadgePaint
+                        isOccupied -> occupiedBadgePaint
+                        else -> seatBadgePaint
+                    }
+                    canvas.drawText(guest.seatLabel, colLeft + 8f, baselineY, badgePaint)
+                    val maxNameWidth = (colWidth - 108f).coerceAtLeast(40f)
                     val displayName = truncateToWidth(guest.name, namePaint, maxNameWidth)
-                    canvas.drawText(displayName, colLeft + 46f, baselineY, namePaint)
-                    val typeLabel = if (isVisit) "Visita" else "Amigos"
-                    sidePaint.color = Color.parseColor(if (isVisit) "#6D28D9" else "#15803D")
+                    canvas.drawText(displayName, colLeft + 58f, baselineY, namePaint)
+                    val typeLabel = when {
+                        isVisit -> "Visita"
+                        isOccupied -> "Ocupada"
+                        else -> "Amigos"
+                    }
+                    sidePaint.color = Color.parseColor(
+                        when {
+                            isVisit -> "#6D28D9"
+                            isOccupied -> "#B91C1C"
+                            else -> "#15803D"
+                        }
+                    )
                     canvas.drawText(typeLabel, colRight - 8f, baselineY, sidePaint)
                 }
 
@@ -664,7 +744,13 @@ object AuditoriumPdfPrinter {
         val cleanFriendName = friendName?.takeIf { status.supportsGuestName && it.isNotBlank() }
         if (cleanFriendName != null) {
             val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor(if (status == SeatStatus.VISIT) "#EDE9FE" else "#DCFCE7")
+                color = Color.parseColor(
+                    when (status) {
+                        SeatStatus.VISIT -> "#EDE9FE"
+                        SeatStatus.OCCUPIED -> "#FEE2E2"
+                        else -> "#DCFCE7"
+                    }
+                )
                 textSize = 4.6f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER

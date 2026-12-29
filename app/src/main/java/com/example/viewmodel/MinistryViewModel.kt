@@ -209,6 +209,7 @@ class MinistryViewModel(
                     val inviteRole = inviteData?.role
                     val inviteCanSemilla = inviteData?.canRegisterInSemilla
                     val inviteCanAuditorium = inviteData?.canEditAuditorium
+                    val inviteCanDoorMode = inviteData?.canAccessDoorMode
                     var resolved = userDoc.data
                     if (!isSuper && inviteRole != null && resolved.role != inviteRole) {
                         resolved = resolved.copy(role = inviteRole)
@@ -218,6 +219,9 @@ class MinistryViewModel(
                     }
                     if (!isSuper && inviteCanAuditorium != null && resolved.canEditAuditorium != inviteCanAuditorium) {
                         resolved = resolved.copy(canEditAuditorium = inviteCanAuditorium)
+                    }
+                    if (!isSuper && inviteCanDoorMode != null && resolved.canAccessDoorMode != inviteCanDoorMode) {
+                        resolved = resolved.copy(canAccessDoorMode = inviteCanDoorMode)
                     }
                     resolved
                 }
@@ -399,7 +403,7 @@ class MinistryViewModel(
      */
     val announcementsState: StateFlow<UiState<SyncedCollection<AnnouncementMessage>>> =
         activeProfileFlow.flatMapLatest { profile ->
-            if (profile != null && profile.active && profile.parsedRole != UserRole.MEMBER) {
+            if (profile != null && profile.active && profile.parsedRole != UserRole.MEMBER && profile.parsedRole != UserRole.DOOR_SERVER) {
                 flow { emitAll(getRepository().createAnnouncementRepository().observeAnnouncements(currentUserId)) }
                     .toUiStateFlow("Error cargando anuncios")
             } else {
@@ -746,19 +750,48 @@ class MinistryViewModel(
         }
     }
 
+    fun updateMemberDoorModePermission(
+        invite: AuthorizedEmail,
+        allowed: Boolean,
+        existingUserUid: String?
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = getRepository().updateDoorModePermission(
+                invite = invite,
+                allowed = allowed,
+                existingUserUid = existingUserUid
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = if (allowed) {
+                    "Modo recepción en puerta otorgado a ${invite.name}"
+                } else {
+                    "Modo recepción en puerta revocado a ${invite.name}"
+                }
+            }.onFailure { error ->
+                _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+            }
+        }
+    }
+
     fun saveAuditoriumSeats(
         seatStatuses: Map<String, SeatStatus>,
         immediate: Boolean = false,
-        seatNames: Map<String, String> = emptyMap()
+        seatNames: Map<String, String> = emptyMap(),
+        waitingGuests: List<com.example.model.WaitingGuest> = emptyList(),
+        seatGroups: Map<String, com.example.model.SeatGroupInfo> = emptyMap()
     ) {
         val profile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile ?: return
         val canEdit = profile.parsedRole.isAdminOrAbove || profile.canEditAuditorium
         if (!canEdit) {
-            _feedbackMessage.value = "Solo Administradores o usuarios autorizados pueden modificar el Mapa de Sillas."
+            _feedbackMessage.value = "Solo Administradores o usuarios con permiso del Auditorio pueden modificar las sillas."
             return
         }
         val statusSnapshot = seatStatuses.toMap()
         val namesSnapshot = seatNames.toMap()
+        val queueSnapshot = waitingGuests.toList()
+        val groupsSnapshot = seatGroups.toMap()
         val editorName = profile.name.ifBlank { profile.parsedRole.labelEs }
         auditoriumSaveJob?.cancel()
         auditoriumSaveJob = viewModelScope.launch {
@@ -766,7 +799,30 @@ class MinistryViewModel(
                 delay(250L)
             }
             getRepository().createAuditoriumRepository()
-                .saveAuditoriumSeats(statusSnapshot, editorName, namesSnapshot)
+                .saveAuditoriumSeats(statusSnapshot, editorName, namesSnapshot, queueSnapshot, groupsSnapshot)
+                .onFailure { error ->
+                    _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
+                }
+        }
+    }
+
+    fun saveDoorQueue(
+        waitingGuests: List<com.example.model.WaitingGuest>
+    ) {
+        val profile = liveProfileState.value ?: (accessStatus.value as? AccessStatus.Authorized)?.profile ?: return
+        val canRegisterQueue = profile.parsedRole.isAdminOrAbove ||
+            profile.parsedRole == UserRole.DOOR_SERVER ||
+            profile.canAccessDoorMode ||
+            profile.canEditAuditorium
+        if (!canRegisterQueue) {
+            _feedbackMessage.value = "Solo el Servidor en puerta o usuarios autorizados pueden registrar amigos y visitas en puerta."
+            return
+        }
+        val queueSnapshot = waitingGuests.toList()
+        val editorName = profile.name.ifBlank { profile.parsedRole.labelEs }
+        viewModelScope.launch {
+            getRepository().createAuditoriumRepository()
+                .saveDoorQueue(queueSnapshot, editorName)
                 .onFailure { error ->
                     _feedbackMessage.value = error.localizedMessage ?: error.toFriendlySpanishError()
                 }
@@ -1045,7 +1101,7 @@ class MinistryViewModel(
             val activeProfile = liveProfileState.value
                 ?: (accessStatus.value as? AccessStatus.Authorized)?.profile
             val role = activeProfile?.parsedRole ?: UserRole.MEMBER
-            if (role == UserRole.MEMBER) {
+            if (role == UserRole.MEMBER || role == UserRole.DOOR_SERVER) {
                 _feedbackMessage.value = "Solo Líderes de Semilla y Administradores pueden escribir anuncios."
                 return@launch
             }

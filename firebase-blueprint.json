@@ -15,8 +15,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["super_admin", "leader", "semilla_leader", "member"],
-          "description": "Rol asignado: super_admin, leader (Administrador), semilla_leader (Líder de Semilla) o member (Colaborador)."
+          "enum": ["super_admin", "leader", "semilla_leader", "door_server", "member"],
+          "description": "Rol asignado: super_admin, leader (Administrador), semilla_leader (Líder de Semilla), door_server (Servidor en puerta) o member (Colaborador)."
         },
         "active": {
           "type": "boolean",
@@ -25,6 +25,14 @@
         "canRegisterInSemilla": {
           "type": "boolean",
           "description": "Permiso opcional otorgado por un Administrador para que un Colaborador registre nuevos creyentes en Semilla / Hogar."
+        },
+        "canEditAuditorium": {
+          "type": "boolean",
+          "description": "Permiso opcional otorgado por un Administrador para editar el Mapa de Sillas del Auditorio."
+        },
+        "canAccessDoorMode": {
+          "type": "boolean",
+          "description": "Permiso opcional otorgado por un Administrador para usar el Modo recepción en puerta."
         },
         "phone": {
           "type": "string",
@@ -74,8 +82,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["super_admin", "leader", "semilla_leader", "member"],
-          "description": "Rol dentro del ministerio: super_admin, leader (Administrador), semilla_leader (Líder de Semilla) o member (Colaborador)."
+          "enum": ["super_admin", "leader", "semilla_leader", "door_server", "member"],
+          "description": "Rol dentro del ministerio: super_admin, leader (Administrador), semilla_leader (Líder de Semilla), door_server (Servidor en puerta) o member (Colaborador)."
         },
         "active": {
           "type": "boolean",
@@ -84,6 +92,14 @@
         "canRegisterInSemilla": {
           "type": "boolean",
           "description": "Permiso opcional otorgado por un Administrador para que un Colaborador registre nuevos creyentes en Semilla / Hogar."
+        },
+        "canEditAuditorium": {
+          "type": "boolean",
+          "description": "Permiso opcional otorgado por un Administrador para editar el Mapa de Sillas del Auditorio."
+        },
+        "canAccessDoorMode": {
+          "type": "boolean",
+          "description": "Permiso opcional otorgado por un Administrador para usar el Modo recepción en puerta."
         },
         "phone": {
           "type": "string",

@@ -56,6 +56,7 @@ import com.example.model.AuditoriumConfig
 import com.example.model.AuditoriumSide
 import com.example.model.AuditoriumSummary
 import com.example.model.SeatStatus
+import com.example.model.WaitingGuest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,6 +82,7 @@ private val PrintPurpleStroke = Color(0xFF5B21B6)
 fun AuditoriumPrintPreviewDialog(
     seatStatuses: Map<String, SeatStatus>,
     seatNames: Map<String, String> = emptyMap(),
+    waitingGuests: List<WaitingGuest> = emptyList(),
     summary: AuditoriumSummary,
     onPrintOrSavePdf: () -> Unit,
     onSharePdf: () -> Unit,
@@ -333,6 +335,51 @@ fun AuditoriumPrintPreviewDialog(
                                 containerColor = Color(0xFFF5F3FF),
                                 accentColor = PrintPurpleStroke
                             )
+                        }
+                        if (waitingGuests.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = Color(0xFFFFFBEB),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .width(620.dp)
+                                    .testTag("print_preview_unassigned_strip")
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Sin asiento asignado (${waitingGuests.size}) — incluidos en página 2 del PDF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB45309)
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        waitingGuests.forEach { guest ->
+                                            val typeText = if (guest.status == SeatStatus.VISIT) "Visita" else "Amigo"
+                                            Surface(
+                                                color = Color.White,
+                                                shape = RoundedCornerShape(6.dp),
+                                                border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "Sin asignar · $typeText · ${guest.name}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF78350F),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

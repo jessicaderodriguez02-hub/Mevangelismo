@@ -14,6 +14,7 @@ enum class UserRole(val value: String, val labelEs: String) {
     SUPER_ADMIN("super_admin", "Super Administrador"),
     LEADER("leader", "Administrador"),
     SEMILLA_LEADER("semilla_leader", "Líder de Semilla"),
+    DOOR_SERVER("door_server", "Servidor en puerta"),
     MEMBER("member", "Colaborador");
 
     val isAdminOrAbove: Boolean
@@ -21,6 +22,9 @@ enum class UserRole(val value: String, val labelEs: String) {
 
     val isSemillaLeader: Boolean
         get() = this == SEMILLA_LEADER
+
+    val isDoorServer: Boolean
+        get() = this == DOOR_SERVER
 
     val canDeleteOwnDecisions: Boolean
         get() = isAdminOrAbove || this == SEMILLA_LEADER
@@ -30,6 +34,7 @@ enum class UserRole(val value: String, val labelEs: String) {
             "super_admin" -> SUPER_ADMIN
             "leader", "admin" -> LEADER
             "semilla_leader", "lider_semilla" -> SEMILLA_LEADER
+            "door_server", "servidor_puerta", "puerta" -> DOOR_SERVER
             else -> MEMBER
         }
     }
@@ -85,6 +90,7 @@ data class AuthorizedEmail(
     val active: Boolean = true,
     val canRegisterInSemilla: Boolean = false,
     val canEditAuditorium: Boolean = false,
+    val canAccessDoorMode: Boolean = false,
     val phone: String? = null,
     val whatsapp: String? = null,
     val photoBase64: String? = null,
@@ -114,6 +120,7 @@ data class UserProfile(
     val active: Boolean = true,
     val canRegisterInSemilla: Boolean = false,
     val canEditAuditorium: Boolean = false,
+    val canAccessDoorMode: Boolean = false,
     val phone: String? = null,
     val whatsapp: String? = null,
     val photoBase64: String? = null,

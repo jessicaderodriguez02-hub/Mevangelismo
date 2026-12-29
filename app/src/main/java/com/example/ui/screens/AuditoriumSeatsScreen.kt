@@ -40,17 +40,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -74,6 +79,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -109,10 +115,22 @@ import androidx.compose.ui.unit.sp
 import com.example.model.AuditoriumConfig
 import com.example.model.AuditoriumRow
 import com.example.model.AuditoriumSeat
+import com.example.model.AuditoriumServiceSnapshot
 import com.example.model.AuditoriumSide
 import com.example.model.NamedFriendSeat
+import com.example.model.SeatGroupInfo
 import com.example.model.SeatStatus
+import com.example.model.WaitingGuest
+import com.example.ui.components.AuditoriumDoorOnlyModeView
+import com.example.ui.components.AuditoriumPermissionRevokedDialog
 import com.example.ui.components.AuditoriumPrintPreviewDialog
+import com.example.ui.components.AuditoriumSaveAndResetDialog
+import com.example.ui.components.AuditoriumSearchBar
+import com.example.ui.components.AuditoriumServiceHistoryDialog
+import com.example.ui.components.DoorAssignmentActiveBanner
+import com.example.ui.components.DoorCheckInDialog
+import com.example.ui.components.DoorQueueSummaryBanner
+import com.example.ui.components.WaitingGuestPickerStrip
 import com.example.util.AuditoriumPdfPrinter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -165,28 +183,138 @@ fun AuditoriumSeatsScreen(
     canEdit: Boolean = true,
     updatedByName: String? = null,
     seatNames: Map<String, String> = emptyMap(),
-    onSetSeatStatus: (String, SeatStatus, String?) -> Unit = { _, _, _ -> }
+    waitingGuests: List<WaitingGuest> = emptyList(),
+    seatGroups: Map<String, SeatGroupInfo> = emptyMap(),
+    onSetSeatStatus: (String, SeatStatus, String?) -> Unit = { _, _, _ -> },
+    onSetSeatWithGroup: ((seatId: String, status: SeatStatus, guestName: String?, groupInfo: SeatGroupInfo?) -> Unit)? = null,
+    onAddWaitingGuest: (String, SeatStatus) -> Boolean = { _, _ -> false },
+    onRemoveWaitingGuest: (String) -> Unit = {},
+    onAssignWaitingGuest: (guestId: String, seatId: String) -> Unit = { _, _ -> },
+    serviceSnapshots: List<AuditoriumServiceSnapshot> = emptyList(),
+    onAddWaitingGroup: (names: List<String>, status: SeatStatus, groupLabel: String?) -> Int = { _, _, _ -> 0 },
+    onAssignWaitingGroup: (guestIds: List<String>, seatIds: List<String>) -> Int = { _, _ -> 0 },
+    onSaveServiceSnapshot: (title: String) -> Unit = {},
+    onDeleteServiceSnapshot: (snapshotId: String) -> Unit = {},
+    onSendGuestToFollowUp: (name: String) -> Unit = {},
+    startInDoorMode: Boolean = false,
+    canUseDoorMode: Boolean = canEdit,
+    canRegisterQueue: Boolean = canEdit || canUseDoorMode,
+    canSendToFollowUp: Boolean = true,
+    isDoorServerRole: Boolean = false,
+    showBackButton: Boolean = true,
+    onSignOut: (() -> Unit)? = null,
+    isAdmin: Boolean = canEdit
 ) {
+    val effectiveCanRegisterQueue = canRegisterQueue || canEdit
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val summary = remember(seatStatuses) { AuditoriumConfig.calculateSummary(seatStatuses) }
     val sideARows = remember(seatStatuses, seatNames) { AuditoriumConfig.buildRows(AuditoriumSide.A, seatStatuses, seatNames) }
     val sideBRows = remember(seatStatuses, seatNames) { AuditoriumConfig.buildRows(AuditoriumSide.B, seatStatuses, seatNames) }
-    val namedFriends = remember(seatStatuses, seatNames) { AuditoriumConfig.namedFriendsList(seatStatuses, seatNames) }
-    val namedVisits = remember(seatStatuses, seatNames) { AuditoriumConfig.namedVisitsList(seatStatuses, seatNames) }
+    val namedFriends = remember(seatStatuses, seatNames, seatGroups) {
+        AuditoriumConfig.namedFriendsList(seatStatuses, seatNames, seatGroups)
+    }
+    val namedVisits = remember(seatStatuses, seatNames, seatGroups) {
+        AuditoriumConfig.namedVisitsList(seatStatuses, seatNames, seatGroups)
+    }
+    val waitingFriends = remember(waitingGuests) { waitingGuests.filter { it.status == SeatStatus.FRIENDS } }
+    val waitingVisits = remember(waitingGuests) { waitingGuests.filter { it.status == SeatStatus.VISIT } }
 
     var zoomFactor by remember { mutableFloatStateOf(1f) }
+    var searchQuery by remember { mutableStateOf("") }
     var selectedSeatForAction by remember { mutableStateOf<AuditoriumSeat?>(null) }
     var selectedSeatForInfo by remember { mutableStateOf<AuditoriumSeat?>(null) }
     var seatPendingStatusChange by remember { mutableStateOf<AuditoriumSeat?>(null) }
     var selectedRowForAction by remember { mutableStateOf<AuditoriumRow?>(null) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showPrintPreview by remember { mutableStateOf(false) }
+    var showDoorCheckInDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+    var isDoorOnlyMode by remember(startInDoorMode, canUseDoorMode) {
+        mutableStateOf(startInDoorMode && canUseDoorMode)
+    }
+    BackHandler(enabled = isDoorServerRole && !isDoorOnlyMode && canUseDoorMode) {
+        isDoorOnlyMode = true
+    }
+    var assigningGuest by remember { mutableStateOf<WaitingGuest?>(null) }
+    var assigningGroup by remember { mutableStateOf<List<WaitingGuest>?>(null) }
+    var seatOverwriteCandidate by remember { mutableStateOf<Pair<AuditoriumSeat, WaitingGuest>?>(null) }
     var isSharingPdf by remember { mutableStateOf(false) }
+    var previousCanEdit by remember { mutableStateOf(canEdit) }
+    var showPermissionRevokedDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canEdit) {
+        if (previousCanEdit && !canEdit) {
+            selectedSeatForAction = null
+            seatPendingStatusChange = null
+            selectedRowForAction = null
+            showResetDialog = false
+            assigningGuest = null
+            assigningGroup = null
+            seatOverwriteCandidate = null
+            showPermissionRevokedDialog = true
+        }
+        previousCanEdit = canEdit
+    }
+
+    val searchResult = remember(searchQuery, seatStatuses, seatNames, waitingGuests) {
+        AuditoriumConfig.searchAuditorium(searchQuery, seatStatuses, seatNames, waitingGuests)
+    }
+
+    LaunchedEffect(waitingGuests, assigningGuest?.id) {
+        val activeId = assigningGuest?.id ?: return@LaunchedEffect
+        if (waitingGuests.none { it.id == activeId }) {
+            assigningGuest = null
+        }
+    }
+
+    LaunchedEffect(waitingGuests, assigningGroup) {
+        val activeGroup = assigningGroup ?: return@LaunchedEffect
+        val liveIds = waitingGuests.map { it.id }.toSet()
+        val remaining = activeGroup.filter { it.id in liveIds }
+        if (remaining.size < 2) {
+            assigningGroup = null
+        }
+    }
 
     val handleSeatShortTap: (AuditoriumSeat) -> Unit = { seat ->
-        if (canEdit) {
+        val pendingGroup = assigningGroup
+        val pendingGuest = assigningGuest
+        if (canEdit && pendingGroup != null && pendingGroup.isNotEmpty()) {
+            val contiguousSeatIds = AuditoriumConfig.findContiguousSeatsForGroup(
+                statuses = seatStatuses,
+                anchorSeatId = seat.id,
+                count = pendingGroup.size
+            )
+            if (contiguousSeatIds != null) {
+                val count = onAssignWaitingGroup(pendingGroup.map { it.id }, contiguousSeatIds)
+                assigningGroup = null
+                Toast.makeText(
+                    context,
+                    "Grupo de $count ubicado en fila ${seat.rowLabel}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(
+                    context,
+                    "No hay ${pendingGroup.size} sillas libres juntas en la fila ${seat.rowLabel}.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else if (canEdit && pendingGuest != null) {
+            if (seat.status == SeatStatus.AVAILABLE) {
+                onAssignWaitingGuest(pendingGuest.id, seat.id)
+                assigningGuest = null
+                Toast.makeText(
+                    context,
+                    "Silla ${seat.rowLabel}-${seat.seatNumber} asignada a ${pendingGuest.name}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                seatOverwriteCandidate = seat to pendingGuest
+            }
+        } else if (canEdit) {
             val hasAssignedGuestName = seat.status.supportsGuestName && !seat.friendName.isNullOrBlank()
             if (hasAssignedGuestName) {
                 seatPendingStatusChange = seat
@@ -203,16 +331,23 @@ fun AuditoriumSeatsScreen(
             isSharingPdf = true
             val snapshot = seatStatuses.toMap()
             val namesSnapshot = seatNames.toMap()
+            val queueSnapshot = waitingGuests.toList()
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        AuditoriumPdfPrinter.generatePdfFile(context, snapshot, "CAPES JUDA", namesSnapshot)
+                        AuditoriumPdfPrinter.generatePdfFile(
+                            context,
+                            snapshot,
+                            "CAPES JUDA",
+                            namesSnapshot,
+                            queueSnapshot
+                        )
                     }
                 }
                 isSharingPdf = false
                 result.onSuccess { file ->
                     runCatching {
-                        AuditoriumPdfPrinter.sharePdfFile(context, file, snapshot, "CAPES JUDA", namesSnapshot)
+                        AuditoriumPdfPrinter.sharePdfFile(context, file, snapshot, "CAPES JUDA", namesSnapshot, queueSnapshot)
                     }.onFailure {
                         Toast.makeText(
                             context,
@@ -259,14 +394,26 @@ fun AuditoriumSeatsScreen(
                 titleContentColor = Color.White
             ),
             navigationIcon = {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("auditorium_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Volver"
-                    )
+                if (showBackButton || (isDoorServerRole && !isDoorOnlyMode && canUseDoorMode)) {
+                    IconButton(
+                        onClick = {
+                            if (isDoorServerRole && !isDoorOnlyMode && canUseDoorMode) {
+                                isDoorOnlyMode = true
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.testTag("auditorium_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = if (isDoorServerRole && !isDoorOnlyMode) {
+                                "Volver a recepción"
+                            } else {
+                                "Volver"
+                            }
+                        )
+                    }
                 }
             },
             title = {
@@ -288,6 +435,27 @@ fun AuditoriumSeatsScreen(
                 }
             },
             actions = {
+                if (canUseDoorMode) {
+                    IconButton(
+                        onClick = { isDoorOnlyMode = !isDoorOnlyMode },
+                        modifier = Modifier.testTag("auditorium_door_mode_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DoorFront,
+                            contentDescription = if (isDoorOnlyMode) "Ver mapa completo" else "Modo recepción en puerta",
+                            tint = if (isDoorOnlyMode) Color(0xFFFBBF24) else Color.White
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { showHistoryDialog = true },
+                    modifier = Modifier.testTag("auditorium_history_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = "Historial de cultos"
+                    )
+                }
                 IconButton(
                     onClick = handleSharePdf,
                     enabled = !isSharingPdf,
@@ -307,6 +475,17 @@ fun AuditoriumSeatsScreen(
                         contentDescription = "Imprimir o guardar PDF"
                     )
                 }
+                if (onSignOut != null) {
+                    IconButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.testTag("auditorium_sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = "Cerrar sesión"
+                        )
+                    }
+                }
             }
         )
 
@@ -316,7 +495,30 @@ fun AuditoriumSeatsScreen(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            Column(
+            if (isDoorOnlyMode && canUseDoorMode) {
+                AuditoriumDoorOnlyModeView(
+                    summary = summary,
+                    waitingGuests = waitingGuests,
+                    onAddGuest = onAddWaitingGuest,
+                    onAddGroup = onAddWaitingGroup,
+                    onRemoveGuest = onRemoveWaitingGuest,
+                    onStartAssignGuest = { guest ->
+                        assigningGroup = null
+                        assigningGuest = guest
+                        isDoorOnlyMode = false
+                    },
+                    onStartAssignGroup = { members ->
+                        assigningGuest = null
+                        assigningGroup = members
+                        isDoorOnlyMode = false
+                    },
+                    onSendToFollowUp = onSendGuestToFollowUp,
+                    onExitDoorMode = { isDoorOnlyMode = false },
+                    canSendToFollowUp = canSendToFollowUp,
+                    canAssignSeats = canEdit,
+                    modifier = Modifier.widthIn(max = 720.dp)
+                )
+            } else Column(
                 modifier = Modifier
                     .widthIn(max = 960.dp)
                     .fillMaxWidth()
@@ -456,7 +658,11 @@ fun AuditoriumSeatsScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Modo solo lectura · Puedes ver, descargar, imprimir y compartir este mapa. Solo Administradores o usuarios autorizados pueden modificarlo.",
+                            text = if (effectiveCanRegisterQueue) {
+                                "Modo recepción y consulta · Puedes registrar amigos y visitas en puerta, pero solo Administradores o usuarios autorizados pueden modificar las sillas del mapa."
+                            } else {
+                                "Modo solo lectura · Puedes ver, descargar, imprimir y compartir este mapa. Solo Administradores o usuarios autorizados pueden modificarlo."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFE2E8F0)
                         )
@@ -569,6 +775,96 @@ fun AuditoriumSeatsScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("PDF", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
+            }
+
+            AuditoriumSearchBar(
+                query = searchQuery,
+                searchResult = searchResult,
+                onQueryChange = { searchQuery = it },
+                onAssignedClick = { entry ->
+                    val seat = AuditoriumSeat(
+                        id = entry.seatId,
+                        side = entry.side,
+                        rowLabel = entry.rowLabel,
+                        seatNumber = entry.seatNumber,
+                        status = entry.status,
+                        friendName = entry.name
+                    )
+                    if (canEdit) selectedSeatForAction = seat else selectedSeatForInfo = seat
+                },
+                onWaitingClick = { guest ->
+                    if (canEdit) {
+                        assigningGroup = null
+                        assigningGuest = guest
+                    }
+                },
+                canEdit = canEdit
+            )
+
+            if (effectiveCanRegisterQueue || waitingGuests.isNotEmpty()) {
+                DoorQueueSummaryBanner(
+                    waitingGuests = waitingGuests,
+                    canEdit = canEdit,
+                    canRegister = effectiveCanRegisterQueue,
+                    assigningGuestId = assigningGuest?.id,
+                    onOpenCheckIn = { showDoorCheckInDialog = true },
+                    onSelectGuestToAssign = { guest ->
+                        assigningGroup = null
+                        assigningGuest = if (assigningGuest?.id == guest.id) null else guest
+                    }
+                )
+            }
+
+            assigningGroup?.let { groupMembers ->
+                Surface(
+                    color = Color(0xFF2B1F09),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.5.dp, Color(0xFFFBBF24)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auditorium_group_assignment_banner")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EventSeat,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ubicando ${groupMembers.firstOrNull()?.groupLabel ?: "grupo"} (${groupMembers.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Toca una silla libre para asignar ${groupMembers.size} sillas juntas en esa fila.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFDE68A)
+                            )
+                        }
+                        TextButton(
+                            onClick = { assigningGroup = null },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancelar", color = Color(0xFFFDE68A), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            assigningGuest?.let { pending ->
+                DoorAssignmentActiveBanner(
+                    guest = pending,
+                    onCancel = { assigningGuest = null }
+                )
             }
 
             // Auditorium interactive map container with ambient stage lighting & pinch-to-zoom
@@ -701,6 +997,8 @@ fun AuditoriumSeatsScreen(
                                                     showNumber = seatWidth >= 19.dp,
                                                     height = seatHeight,
                                                     enabled = canEdit || hasReadOnlyInfo,
+                                                    isSearchHighlighted = seat.id in searchResult.matchingSeatIds,
+                                                    isSearchDimmed = searchQuery.isNotBlank() && searchResult.matchingSeatIds.isNotEmpty() && seat.id !in searchResult.matchingSeatIds,
                                                     onClick = { handleSeatShortTap(seat) },
                                                     onLongClick = {
                                                         if (canEdit) {
@@ -760,6 +1058,8 @@ fun AuditoriumSeatsScreen(
                                                     showNumber = seatWidth >= 19.dp,
                                                     height = seatHeight,
                                                     enabled = canEdit || hasReadOnlyInfo,
+                                                    isSearchHighlighted = seat.id in searchResult.matchingSeatIds,
+                                                    isSearchDimmed = searchQuery.isNotBlank() && searchResult.matchingSeatIds.isNotEmpty() && seat.id !in searchResult.matchingSeatIds,
                                                     onClick = { handleSeatShortTap(seat) },
                                                     onLongClick = {
                                                         if (canEdit) {
@@ -808,30 +1108,74 @@ fun AuditoriumSeatsScreen(
                     selectedSeatForInfo = seat
                 }
             }
-            if (namedFriends.isNotEmpty()) {
+            if (namedFriends.isNotEmpty() || waitingFriends.isNotEmpty()) {
+                val totalFriends = namedFriends.size + waitingFriends.size
                 NamedGuestsSummaryCard(
-                    title = "Amigos identificados (${namedFriends.size})",
+                    title = "Amigos identificados ($totalFriends)",
+                    subtitle = if (waitingFriends.isNotEmpty()) {
+                        "${waitingFriends.size} sin asiento asignado"
+                    } else {
+                        null
+                    },
                     guests = namedFriends,
+                    waitingGuests = waitingFriends,
+                    canEdit = canEdit,
+                    assigningGuestId = assigningGuest?.id,
                     cardTag = "auditorium_named_friends_card",
                     chipTagPrefix = "friend_seat_chip_",
+                    waitingChipTagPrefix = "unassigned_friend_chip_",
                     containerColor = Color(0xFF0A2417),
                     chipColor = SeatFriendsBody.copy(alpha = 0.8f),
                     borderColor = SeatFriendsBorder,
                     accentIconColor = Color(0xFF86EFAC),
-                    onGuestClick = openGuestSeat
+                    onGuestClick = openGuestSeat,
+                    onWaitingGuestClick = { guest ->
+                        if (canEdit) {
+                            assigningGroup = null
+                            assigningGuest = if (assigningGuest?.id == guest.id) null else guest
+                        }
+                    },
+                    onAssignGroupClick = { members ->
+                        if (canEdit && members.size >= 2) {
+                            assigningGuest = null
+                            assigningGroup = members
+                        }
+                    }
                 )
             }
-            if (namedVisits.isNotEmpty()) {
+            if (namedVisits.isNotEmpty() || waitingVisits.isNotEmpty()) {
+                val totalVisits = namedVisits.size + waitingVisits.size
                 NamedGuestsSummaryCard(
-                    title = "Visitas identificadas (${namedVisits.size})",
+                    title = "Visitas identificadas ($totalVisits)",
+                    subtitle = if (waitingVisits.isNotEmpty()) {
+                        "${waitingVisits.size} sin asiento asignado"
+                    } else {
+                        null
+                    },
                     guests = namedVisits,
+                    waitingGuests = waitingVisits,
+                    canEdit = canEdit,
+                    assigningGuestId = assigningGuest?.id,
                     cardTag = "auditorium_named_visits_card",
                     chipTagPrefix = "visit_seat_chip_",
+                    waitingChipTagPrefix = "unassigned_visit_chip_",
                     containerColor = Color(0xFF1F113B),
                     chipColor = SeatVisitBody.copy(alpha = 0.82f),
                     borderColor = SeatVisitBorder,
                     accentIconColor = Color(0xFFD8B4FE),
-                    onGuestClick = openGuestSeat
+                    onGuestClick = openGuestSeat,
+                    onWaitingGuestClick = { guest ->
+                        if (canEdit) {
+                            assigningGroup = null
+                            assigningGuest = if (assigningGuest?.id == guest.id) null else guest
+                        }
+                    },
+                    onAssignGroupClick = { members ->
+                        if (canEdit && members.size >= 2) {
+                            assigningGuest = null
+                            assigningGroup = members
+                        }
+                    }
                 )
             }
 
@@ -896,14 +1240,29 @@ fun AuditoriumSeatsScreen(
         }
     }
 
-    // Read-only guest name info dialog (for viewers tapping a named green/purple chair)
+    // Read-only guest name info dialog (for viewers tapping a named chair)
     selectedSeatForInfo?.let { seat ->
         val sideLabel = if (seat.rowLabel.startsWith("A")) AuditoriumSide.A.labelEs else AuditoriumSide.B.labelEs
-        val isVisit = seat.status == SeatStatus.VISIT
-        val cardFill = if (isVisit) SeatVisitBody.copy(alpha = 0.45f) else SeatFriendsBody.copy(alpha = 0.45f)
-        val cardBorder = if (isVisit) SeatVisitBorder.copy(alpha = 0.65f) else SeatFriendsBorder.copy(alpha = 0.65f)
-        val accentTint = if (isVisit) Color(0xFFD8B4FE) else Color(0xFF86EFAC)
-        val badgeText = if (isVisit) "Visita (Morado)" else "Amigos (Verde)"
+        val cardFill = when (seat.status) {
+            SeatStatus.VISIT -> SeatVisitBody.copy(alpha = 0.45f)
+            SeatStatus.OCCUPIED -> SeatOccupiedBody.copy(alpha = 0.45f)
+            else -> SeatFriendsBody.copy(alpha = 0.45f)
+        }
+        val cardBorder = when (seat.status) {
+            SeatStatus.VISIT -> SeatVisitBorder.copy(alpha = 0.65f)
+            SeatStatus.OCCUPIED -> SeatOccupiedBorder.copy(alpha = 0.65f)
+            else -> SeatFriendsBorder.copy(alpha = 0.65f)
+        }
+        val accentTint = when (seat.status) {
+            SeatStatus.VISIT -> Color(0xFFD8B4FE)
+            SeatStatus.OCCUPIED -> Color(0xFFFCA5A5)
+            else -> Color(0xFF86EFAC)
+        }
+        val badgeText = when (seat.status) {
+            SeatStatus.VISIT -> "Visita (Morado)"
+            SeatStatus.OCCUPIED -> "Ocupada (Rojo)"
+            else -> "Amigos (Verde)"
+        }
         AlertDialog(
             onDismissRequest = { selectedSeatForInfo = null },
             containerColor = Color(0xFF0E1A35),
@@ -947,26 +1306,48 @@ fun AuditoriumSeatsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedSeatForInfo = null }) {
-                    Text("Cerrar", color = Color(0xFF93C5FD))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val infoName = seat.friendName?.trim().orEmpty()
+                    if (canSendToFollowUp && seat.status.supportsDoorQueue && infoName.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                selectedSeatForInfo = null
+                                onSendGuestToFollowUp(infoName)
+                            }
+                        ) {
+                            Icon(Icons.Rounded.PersonSearch, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF86EFAC))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("A Seguimiento", color = Color(0xFF86EFAC))
+                        }
+                    }
+                    TextButton(onClick = { selectedSeatForInfo = null }) {
+                        Text("Cerrar", color = Color(0xFF93C5FD))
+                    }
                 }
             },
             modifier = Modifier.testTag("auditorium_seat_info_dialog")
         )
     }
 
-    // Confirmation dialog before short-tapping a named FRIENDS or VISIT seat to another state
+    // Confirmation dialog before short-tapping a named OCCUPIED, FRIENDS, or VISIT seat to another state
     if (canEdit) seatPendingStatusChange?.let { seat ->
         val nextStatus = seat.status.next()
         val guestName = seat.friendName.orEmpty()
-        val isVisit = seat.status == SeatStatus.VISIT
-        val currentColorName = if (isVisit) "morado" else "verde"
-        val warningHeading = if (isVisit) {
-            "Advertencia: se borrará el nombre de la visita"
-        } else {
-            "Advertencia: se borrará el nombre del invitado"
+        val currentColorName = when (seat.status) {
+            SeatStatus.VISIT -> "morado"
+            SeatStatus.OCCUPIED -> "rojo"
+            else -> "verde"
         }
-        val guestLineLabel = if (isVisit) "Visita actual" else "Invitado actual"
+        val warningHeading = when (seat.status) {
+            SeatStatus.VISIT -> "Advertencia: se borrará el nombre de la visita"
+            SeatStatus.OCCUPIED -> "Advertencia: se borrará el nombre asignado"
+            else -> "Advertencia: se borrará el nombre del invitado"
+        }
+        val guestLineLabel = when (seat.status) {
+            SeatStatus.VISIT -> "Visita actual"
+            SeatStatus.OCCUPIED -> "Persona actual"
+            else -> "Invitado actual"
+        }
         AlertDialog(
             onDismissRequest = { seatPendingStatusChange = null },
             containerColor = Color(0xFF0E1A35),
@@ -1050,11 +1431,51 @@ fun AuditoriumSeatsScreen(
     if (canEdit) selectedSeatForAction?.let { seat ->
         val currentStatus = seatStatuses[seat.id] ?: SeatStatus.AVAILABLE
         val sideLabel = if (seat.rowLabel.startsWith("A")) AuditoriumSide.A.labelEs else AuditoriumSide.B.labelEs
-        var guestNameDraft by remember(seat.id, seatNames[seat.id]) {
-            mutableStateOf(seatNames[seat.id].orEmpty())
+        val initialName = seatNames[seat.id].orEmpty()
+        val initialGroup = seatGroups[seat.id]
+        val availableGroups = remember(seatGroups, waitingGuests) {
+            AuditoriumConfig.availableFamilyGroups(seatGroups, waitingGuests)
+        }
+        var guestNameDraft by remember(seat.id, initialName) {
+            mutableStateOf(initialName)
         }
         var activeNameEditorStatus by remember(seat.id, currentStatus) {
             mutableStateOf(currentStatus.takeIf { it.supportsGuestName })
+        }
+        var selectedGroupDraft by remember(seat.id, initialGroup) {
+            mutableStateOf(initialGroup)
+        }
+        var groupExplicitlyChanged by remember(seat.id) {
+            mutableStateOf(false)
+        }
+        var showNewGroupInput by remember(seat.id) {
+            mutableStateOf(false)
+        }
+        var newGroupLabelDraft by remember(seat.id) {
+            mutableStateOf("")
+        }
+        val handleNameChange: (String) -> Unit = { updated ->
+            guestNameDraft = updated
+            if (!groupExplicitlyChanged &&
+                AuditoriumConfig.sanitizeFriendName(updated) != AuditoriumConfig.sanitizeFriendName(initialName)
+            ) {
+                selectedGroupDraft = null
+            }
+        }
+        val saveSeatWithResolvedGroup: (SeatStatus) -> Unit = { targetStatus ->
+            val resolvedGroup = if (!targetStatus.supportsDoorQueue || guestNameDraft.trim().isBlank()) {
+                null
+            } else if (showNewGroupInput && newGroupLabelDraft.trim().isNotBlank()) {
+                AuditoriumConfig.createOrMatchSeatGroup(newGroupLabelDraft, availableGroups)
+            } else {
+                selectedGroupDraft
+            }
+            if (onSetSeatWithGroup != null && targetStatus.supportsDoorQueue) {
+                onSetSeatWithGroup(seat.id, targetStatus, guestNameDraft, resolvedGroup)
+            } else {
+                onSetSeatStatus(seat.id, targetStatus, guestNameDraft)
+            }
+            selectedSeatForAction = null
         }
         AlertDialog(
             onDismissRequest = { selectedSeatForAction = null },
@@ -1097,10 +1518,35 @@ fun AuditoriumSeatsScreen(
                         selected = currentStatus == SeatStatus.OCCUPIED,
                         swatchColor = SeatOccupiedBack,
                         onClick = {
-                            onSetSeatStatus(seat.id, SeatStatus.OCCUPIED, null)
-                            selectedSeatForAction = null
+                            if (activeNameEditorStatus != SeatStatus.OCCUPIED) {
+                                activeNameEditorStatus = SeatStatus.OCCUPIED
+                            } else {
+                                onSetSeatStatus(seat.id, SeatStatus.OCCUPIED, guestNameDraft)
+                                selectedSeatForAction = null
+                            }
                         }
                     )
+                    if (activeNameEditorStatus == SeatStatus.OCCUPIED) {
+                        GuestNameEditorCard(
+                            nameDraft = guestNameDraft,
+                            onNameChange = handleNameChange,
+                            label = "Nombre (opcional)",
+                            placeholder = "Ej. Juan Pérez",
+                            saveTextWithName = "Guardar como Ocupada",
+                            saveTextWithoutName = "Marcar roja sin nombre",
+                            containerColor = Color(0xFF3A1014),
+                            accentBorder = SeatOccupiedBorder,
+                            accentLight = Color(0xFFFCA5A5),
+                            accentMuted = Color(0xFFFECACA),
+                            buttonColor = SeatOccupiedBack,
+                            inputTag = "seat_occupied_name_input",
+                            saveButtonTag = "seat_occupied_name_save_button",
+                            onSave = {
+                                onSetSeatStatus(seat.id, SeatStatus.OCCUPIED, guestNameDraft)
+                                selectedSeatForAction = null
+                            }
+                        )
+                    }
                     RowActionChoiceButton(
                         label = "Amigos (Verde)",
                         icon = Icons.Rounded.Group,
@@ -1113,15 +1559,14 @@ fun AuditoriumSeatsScreen(
                             if (activeNameEditorStatus != SeatStatus.FRIENDS) {
                                 activeNameEditorStatus = SeatStatus.FRIENDS
                             } else {
-                                onSetSeatStatus(seat.id, SeatStatus.FRIENDS, guestNameDraft)
-                                selectedSeatForAction = null
+                                saveSeatWithResolvedGroup(SeatStatus.FRIENDS)
                             }
                         }
                     )
                     if (activeNameEditorStatus == SeatStatus.FRIENDS) {
                         GuestNameEditorCard(
                             nameDraft = guestNameDraft,
-                            onNameChange = { guestNameDraft = it },
+                            onNameChange = handleNameChange,
                             label = "Nombre del amigo (opcional)",
                             placeholder = "Ej. María López",
                             saveTextWithName = "Guardar como Amigos",
@@ -1133,10 +1578,35 @@ fun AuditoriumSeatsScreen(
                             buttonColor = SeatFriendsBack,
                             inputTag = "seat_friend_name_input",
                             saveButtonTag = "seat_friend_name_save_button",
-                            onSave = {
-                                onSetSeatStatus(seat.id, SeatStatus.FRIENDS, guestNameDraft)
-                                selectedSeatForAction = null
-                            }
+                            groupSection = if (guestNameDraft.trim().isNotEmpty()) {
+                                {
+                                    FamilyGroupSelector(
+                                        availableGroups = availableGroups,
+                                        selectedGroup = selectedGroupDraft,
+                                        showNewGroupInput = showNewGroupInput,
+                                        newGroupLabelDraft = newGroupLabelDraft,
+                                        accentBorder = SeatFriendsBorder,
+                                        accentLight = Color(0xFF86EFAC),
+                                        onSelectGroup = { group ->
+                                            selectedGroupDraft = group
+                                            groupExplicitlyChanged = true
+                                            showNewGroupInput = false
+                                            newGroupLabelDraft = ""
+                                        },
+                                        onToggleNewGroup = {
+                                            showNewGroupInput = !showNewGroupInput
+                                            if (showNewGroupInput) {
+                                                selectedGroupDraft = null
+                                                groupExplicitlyChanged = true
+                                            }
+                                        },
+                                        onNewGroupLabelChange = { newGroupLabelDraft = it }
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onSave = { saveSeatWithResolvedGroup(SeatStatus.FRIENDS) }
                         )
                     }
                     RowActionChoiceButton(
@@ -1151,15 +1621,14 @@ fun AuditoriumSeatsScreen(
                             if (activeNameEditorStatus != SeatStatus.VISIT) {
                                 activeNameEditorStatus = SeatStatus.VISIT
                             } else {
-                                onSetSeatStatus(seat.id, SeatStatus.VISIT, guestNameDraft)
-                                selectedSeatForAction = null
+                                saveSeatWithResolvedGroup(SeatStatus.VISIT)
                             }
                         }
                     )
                     if (activeNameEditorStatus == SeatStatus.VISIT) {
                         GuestNameEditorCard(
                             nameDraft = guestNameDraft,
-                            onNameChange = { guestNameDraft = it },
+                            onNameChange = handleNameChange,
                             label = "Nombre de la visita (opcional)",
                             placeholder = "Ej. Carlos Mendoza",
                             saveTextWithName = "Guardar como Visita",
@@ -1171,20 +1640,167 @@ fun AuditoriumSeatsScreen(
                             buttonColor = SeatVisitBack,
                             inputTag = "seat_visit_name_input",
                             saveButtonTag = "seat_visit_name_save_button",
-                            onSave = {
-                                onSetSeatStatus(seat.id, SeatStatus.VISIT, guestNameDraft)
-                                selectedSeatForAction = null
-                            }
+                            groupSection = if (guestNameDraft.trim().isNotEmpty()) {
+                                {
+                                    FamilyGroupSelector(
+                                        availableGroups = availableGroups,
+                                        selectedGroup = selectedGroupDraft,
+                                        showNewGroupInput = showNewGroupInput,
+                                        newGroupLabelDraft = newGroupLabelDraft,
+                                        accentBorder = SeatVisitBorder,
+                                        accentLight = Color(0xFFD8B4FE),
+                                        onSelectGroup = { group ->
+                                            selectedGroupDraft = group
+                                            groupExplicitlyChanged = true
+                                            showNewGroupInput = false
+                                            newGroupLabelDraft = ""
+                                        },
+                                        onToggleNewGroup = {
+                                            showNewGroupInput = !showNewGroupInput
+                                            if (showNewGroupInput) {
+                                                selectedGroupDraft = null
+                                                groupExplicitlyChanged = true
+                                            }
+                                        },
+                                        onNewGroupLabelChange = { newGroupLabelDraft = it }
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onSave = { saveSeatWithResolvedGroup(SeatStatus.VISIT) }
                         )
                     }
+                    WaitingGuestPickerStrip(
+                        waitingGuests = waitingGuests,
+                        onPickGuest = { guest ->
+                            onAssignWaitingGuest(guest.id, seat.id)
+                            assigningGuest = null
+                            selectedSeatForAction = null
+                            Toast.makeText(
+                                context,
+                                "Silla ${seat.rowLabel}-${seat.seatNumber} asignada a ${guest.name}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedSeatForAction = null }) {
-                    Text("Cerrar", color = Color(0xFF93C5FD))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val actionName = seat.friendName?.trim().orEmpty()
+                    if (canSendToFollowUp && seat.status.supportsDoorQueue && actionName.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                selectedSeatForAction = null
+                                onSendGuestToFollowUp(actionName)
+                            },
+                            modifier = Modifier.testTag("seat_send_to_followup_button")
+                        ) {
+                            Icon(Icons.Rounded.PersonSearch, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF86EFAC))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("A Seguimiento", color = Color(0xFF86EFAC))
+                        }
+                    }
+                    TextButton(onClick = { selectedSeatForAction = null }) {
+                        Text("Cerrar", color = Color(0xFF93C5FD))
+                    }
                 }
             },
             modifier = Modifier.testTag("auditorium_seat_action_dialog")
+        )
+    }
+
+    // Door reception check-in dialog
+    if (effectiveCanRegisterQueue && showDoorCheckInDialog) {
+        DoorCheckInDialog(
+            waitingGuests = waitingGuests,
+            onAddGuest = onAddWaitingGuest,
+            onRemoveGuest = onRemoveWaitingGuest,
+            onStartAssignGuest = { guest ->
+                assigningGroup = null
+                assigningGuest = guest
+                showDoorCheckInDialog = false
+            },
+            onDismiss = { showDoorCheckInDialog = false },
+            onAddGroup = onAddWaitingGroup,
+            onStartAssignGroup = { members ->
+                assigningGuest = null
+                assigningGroup = members
+                showDoorCheckInDialog = false
+            },
+            onSendToFollowUp = { guestName ->
+                showDoorCheckInDialog = false
+                onSendGuestToFollowUp(guestName)
+            },
+            canSendToFollowUp = canSendToFollowUp,
+            canAssignSeats = canEdit
+        )
+    }
+
+    // Confirmation dialog when assigning a waiting guest onto a seat that is not currently AVAILABLE
+    if (canEdit) seatOverwriteCandidate?.let { (seat, guest) ->
+        val existingInfo = if (!seat.friendName.isNullOrBlank()) {
+            "${seat.status.labelEs}: ${seat.friendName}"
+        } else {
+            seat.status.labelEs
+        }
+        AlertDialog(
+            onDismissRequest = { seatOverwriteCandidate = null },
+            containerColor = Color(0xFF0E1A35),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFCBD5E1),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = Color(0xFFFBBF24),
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text("¿Reemplazar silla ${seat.rowLabel}-${seat.seatNumber}?")
+            },
+            text = {
+                Text(
+                    text = "Esta silla está marcada como $existingInfo. ¿Deseas reemplazarla para asignar a ${guest.name} (${guest.status.labelEs})?",
+                    color = Color(0xFFE2E8F0)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAssignWaitingGuest(guest.id, seat.id)
+                        seatOverwriteCandidate = null
+                        assigningGuest = null
+                        Toast.makeText(
+                            context,
+                            "Silla ${seat.rowLabel}-${seat.seatNumber} asignada a ${guest.name}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFD97706),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("auditorium_confirm_overwrite_assign_button")
+                ) {
+                    Text("Sí, asignar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { seatOverwriteCandidate = null },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("auditorium_cancel_overwrite_assign_button")
+                ) {
+                    Text("Elegir otra", color = Color(0xFF93C5FD))
+                }
+            },
+            modifier = Modifier.testTag("auditorium_confirm_overwrite_assign_dialog")
         )
     }
 
@@ -1280,40 +1896,50 @@ fun AuditoriumSeatsScreen(
         )
     }
 
-    // Custom confirmation modal for Reset (NO alert() / confirm())
+    // Service history dialog
+    if (showHistoryDialog) {
+        AuditoriumServiceHistoryDialog(
+            snapshots = serviceSnapshots,
+            canEdit = isAdmin,
+            onSaveCurrentSnapshot = { title ->
+                if (isAdmin) {
+                    onSaveServiceSnapshot(title)
+                    Toast.makeText(context, "Guardado en historial: $title", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDeleteSnapshot = { id ->
+                if (isAdmin) {
+                    onDeleteServiceSnapshot(id)
+                }
+            },
+            onDismiss = { showHistoryDialog = false }
+        )
+    }
+
+    // Custom confirmation modal for Reset with optional save-to-history (admins only)
     if (canEdit && showResetDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDialog = false },
-            containerColor = Color(0xFF0E1A35),
-            titleContentColor = Color.White,
-            textContentColor = Color(0xFFCBD5E1),
-            title = { Text("Reiniciar mapa de sillas") },
-            text = {
-                Text(
-                    "¿Deseas marcar las ${summary.total} sillas del auditorio como Disponibles? Se limpiarán ${summary.occupied} ocupadas, ${summary.reservedFriends} amigos y ${summary.visits} visitas."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onResetAll()
-                        showResetDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFDC2626),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("auditorium_confirm_reset_button")
-                ) {
-                    Text("Sí, reiniciar")
+        AuditoriumSaveAndResetDialog(
+            waitingCount = waitingGuests.size,
+            canSaveHistory = isAdmin,
+            onSaveAndReset = { title ->
+                if (isAdmin) {
+                    onSaveServiceSnapshot(title)
+                    onResetAll()
+                    showResetDialog = false
+                    Toast.makeText(context, "Guardado en historial y mapa reiniciado", Toast.LENGTH_SHORT).show()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) {
-                    Text("Cancelar", color = Color(0xFF93C5FD))
-                }
+            onResetWithoutSaving = {
+                onResetAll()
+                showResetDialog = false
             },
-            modifier = Modifier.testTag("auditorium_reset_confirm_dialog")
+            onDismiss = { showResetDialog = false }
+        )
+    }
+
+    if (showPermissionRevokedDialog) {
+        AuditoriumPermissionRevokedDialog(
+            onDismiss = { showPermissionRevokedDialog = false }
         )
     }
 
@@ -1322,10 +1948,11 @@ fun AuditoriumSeatsScreen(
         AuditoriumPrintPreviewDialog(
             seatStatuses = seatStatuses,
             seatNames = seatNames,
+            waitingGuests = waitingGuests,
             summary = summary,
             onPrintOrSavePdf = {
                 showPrintPreview = false
-                AuditoriumPdfPrinter.printOrSavePdf(context, seatStatuses, "CAPES JUDA", seatNames)
+                AuditoriumPdfPrinter.printOrSavePdf(context, seatStatuses, "CAPES JUDA", seatNames, waitingGuests)
             },
             onSharePdf = {
                 showPrintPreview = false
@@ -1532,6 +2159,8 @@ private fun AuditoriumArmchair(
     showNumber: Boolean,
     height: Dp,
     enabled: Boolean = true,
+    isSearchHighlighted: Boolean = false,
+    isSearchDimmed: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1549,7 +2178,15 @@ private fun AuditoriumArmchair(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(height)
+            .graphicsLayer { alpha = if (isSearchDimmed) 0.35f else 1f }
             .clip(RoundedCornerShape(4.dp))
+            .then(
+                if (isSearchHighlighted) {
+                    Modifier.border(2.dp, Color(0xFFFBBF24), RoundedCornerShape(4.dp))
+                } else {
+                    Modifier
+                }
+            )
             .combinedClickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -1676,6 +2313,7 @@ private fun GuestNameEditorCard(
     buttonColor: Color,
     inputTag: String,
     saveButtonTag: String,
+    groupSection: (@Composable () -> Unit)? = null,
     onSave: () -> Unit
 ) {
     Surface(
@@ -1732,6 +2370,7 @@ private fun GuestNameEditorCard(
                     .fillMaxWidth()
                     .testTag(inputTag)
             )
+            groupSection?.invoke()
             Button(
                 onClick = onSave,
                 colors = ButtonDefaults.buttonColors(
@@ -1757,17 +2396,156 @@ private fun GuestNameEditorCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun FamilyGroupSelector(
+    availableGroups: List<SeatGroupInfo>,
+    selectedGroup: SeatGroupInfo?,
+    showNewGroupInput: Boolean,
+    newGroupLabelDraft: String,
+    accentBorder: Color,
+    accentLight: Color,
+    onSelectGroup: (SeatGroupInfo?) -> Unit,
+    onToggleNewGroup: () -> Unit,
+    onNewGroupLabelChange: (String) -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("seat_group_selector")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Group,
+                contentDescription = null,
+                tint = accentLight,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "Grupo familiar (opcional)",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accentLight
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val noGroupSelected = selectedGroup == null && !showNewGroupInput
+            Surface(
+                color = if (noGroupSelected) accentBorder.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, if (noGroupSelected) accentLight else accentBorder.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onSelectGroup(null) }
+                    .testTag("seat_group_chip_none")
+            ) {
+                Text(
+                    text = "Sin grupo",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (noGroupSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            availableGroups.forEach { group ->
+                val isSelected = selectedGroup?.groupId == group.groupId && !showNewGroupInput
+                Surface(
+                    color = if (isSelected) accentBorder.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) Color(0xFFFBBF24) else accentBorder.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelectGroup(group) }
+                        .testTag("seat_group_chip_${group.groupId}")
+                ) {
+                    Text(
+                        text = group.groupLabel?.takeIf { it.isNotBlank() } ?: "Familia / Grupo",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            Surface(
+                color = if (showNewGroupInput) Color(0xFFD97706).copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, if (showNewGroupInput) Color(0xFFFBBF24) else accentBorder.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onToggleNewGroup)
+                    .testTag("seat_group_chip_new")
+            ) {
+                Text(
+                    text = "+ Nuevo grupo",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFFEF3C7),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+        if (showNewGroupInput) {
+            OutlinedTextField(
+                value = newGroupLabelDraft,
+                onValueChange = { if (it.length <= 30) onNewGroupLabelChange(it) },
+                label = { Text("Nombre de la familia o grupo") },
+                placeholder = { Text("Ej. Familia López") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(0xFFFBBF24),
+                    unfocusedBorderColor = accentBorder.copy(alpha = 0.55f),
+                    focusedLabelColor = Color(0xFFFDE68A),
+                    unfocusedLabelColor = accentLight
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("seat_new_group_input")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun NamedGuestsSummaryCard(
     title: String,
+    subtitle: String? = null,
     guests: List<NamedFriendSeat>,
+    waitingGuests: List<WaitingGuest> = emptyList(),
+    canEdit: Boolean = false,
+    assigningGuestId: String? = null,
     cardTag: String,
     chipTagPrefix: String,
+    waitingChipTagPrefix: String = "unassigned_guest_chip_",
     containerColor: Color,
     chipColor: Color,
     borderColor: Color,
     accentIconColor: Color,
-    onGuestClick: (NamedFriendSeat) -> Unit
+    onGuestClick: (NamedFriendSeat) -> Unit,
+    onWaitingGuestClick: (WaitingGuest) -> Unit = {},
+    onAssignGroupClick: (List<WaitingGuest>) -> Unit = {}
 ) {
+    val partition = remember(guests, waitingGuests) {
+        AuditoriumConfig.partitionGuestsByGroup(guests, waitingGuests)
+    }
+    val hasGroups = partition.groups.isNotEmpty()
+    val hasIndividuals = partition.individualAssigned.isNotEmpty() || partition.individualWaiting.isNotEmpty()
+
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(14.dp),
@@ -1790,37 +2568,217 @@ private fun NamedGuestsSummaryCard(
                     tint = accentIconColor,
                     modifier = Modifier.size(18.dp)
                 )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE68A)
+                        )
+                    }
+                }
+            }
+
+            // Family / group sub-cards
+            partition.groups.forEach { group ->
+                Surface(
+                    color = Color.Black.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, borderColor.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("${cardTag}_group_${group.groupId}")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Group,
+                                    contentDescription = "Familia o grupo",
+                                    tint = accentIconColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${group.label} (${group.totalMembers})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (group.waitingGuests.isNotEmpty()) {
+                                    Text(
+                                        text = "· ${group.waitingGuests.size} sin silla",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFDE68A),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (canEdit && group.waitingGuests.size >= 2) {
+                                Surface(
+                                    color = Color(0xFFD97706).copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onAssignGroupClick(group.waitingGuests) }
+                                        .testTag("${cardTag}_assign_group_${group.groupId}")
+                                ) {
+                                    Text(
+                                        text = "Ubicar juntos",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFEF3C7),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        GuestChipFlow(
+                            assigned = group.assignedGuests,
+                            waiting = group.waitingGuests,
+                            canEdit = canEdit,
+                            assigningGuestId = assigningGuestId,
+                            chipTagPrefix = chipTagPrefix,
+                            waitingChipTagPrefix = waitingChipTagPrefix,
+                            containerColor = containerColor,
+                            chipColor = chipColor,
+                            borderColor = borderColor,
+                            onGuestClick = onGuestClick,
+                            onWaitingGuestClick = onWaitingGuestClick
+                        )
+                    }
+                }
+            }
+
+            if (hasIndividuals) {
+                if (hasGroups) {
+                    Text(
+                        text = "Individuales",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentIconColor.copy(alpha = 0.9f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                GuestChipFlow(
+                    assigned = partition.individualAssigned,
+                    waiting = partition.individualWaiting,
+                    canEdit = canEdit,
+                    assigningGuestId = assigningGuestId,
+                    chipTagPrefix = chipTagPrefix,
+                    waitingChipTagPrefix = waitingChipTagPrefix,
+                    containerColor = containerColor,
+                    chipColor = chipColor,
+                    borderColor = borderColor,
+                    onGuestClick = onGuestClick,
+                    onWaitingGuestClick = onWaitingGuestClick
                 )
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GuestChipFlow(
+    assigned: List<NamedFriendSeat>,
+    waiting: List<WaitingGuest>,
+    canEdit: Boolean,
+    assigningGuestId: String?,
+    chipTagPrefix: String,
+    waitingChipTagPrefix: String,
+    containerColor: Color,
+    chipColor: Color,
+    borderColor: Color,
+    onGuestClick: (NamedFriendSeat) -> Unit,
+    onWaitingGuestClick: (WaitingGuest) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        assigned.forEach { guest ->
+            Surface(
+                color = chipColor,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, borderColor.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = { onGuestClick(guest) })
+                    .testTag("$chipTagPrefix${guest.seatId}")
             ) {
-                guests.forEach { guest ->
-                    Surface(
-                        color = chipColor,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = { onGuestClick(guest) })
-                            .testTag("$chipTagPrefix${guest.seatId}")
-                    ) {
-                        Text(
-                            text = "${guest.rowLabel}-${guest.seatNumber} · ${guest.name}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                Text(
+                    text = "${guest.rowLabel}-${guest.seatNumber} · ${guest.name}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+        waiting.forEach { guest ->
+            val isSelected = guest.id == assigningGuestId
+            Surface(
+                color = containerColor.copy(alpha = 0.95f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(
+                    width = if (isSelected) 2.dp else 1.dp,
+                    color = if (isSelected) Color(0xFFFBBF24) else Color(0xFFF59E0B).copy(alpha = 0.85f)
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(
+                        enabled = canEdit,
+                        onClick = { onWaitingGuestClick(guest) }
+                    )
+                    .testTag("$waitingChipTagPrefix${guest.id}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Sin asiento asignado · ${guest.name}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFEF3C7),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (canEdit) {
+                        Icon(
+                            imageVector = Icons.Rounded.EventSeat,
+                            contentDescription = "Asignar asiento a ${guest.name}",
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }

@@ -558,4 +558,24 @@ object DecisionFiltering {
             generatedAtMillis = generatedAtMillis
         )
     }
+
+    const val OVERDUE_FOLLOW_UP_MILLIS: Long = 2L * 24L * 60L * 60L * 1000L
+
+    /**
+     * Indica si una decisión nueva lleva más de 48 horas sin notas ni avance de seguimiento.
+     */
+    fun isOverdueFollowUp(
+        decision: Decision,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (decision.parsedStatus != FollowUpStatus.NEW) return false
+        if (decision.followUpNotes.isNotEmpty()) return false
+        val registeredAt = decision.registrationDate?.time ?: return false
+        return nowMillis - registeredAt >= OVERDUE_FOLLOW_UP_MILLIS
+    }
+
+    fun countOverdueFollowUps(
+        decisions: List<Decision>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int = decisions.count { isOverdueFollowUp(it, nowMillis) }
 }

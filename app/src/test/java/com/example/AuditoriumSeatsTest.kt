@@ -14,11 +14,13 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
@@ -30,6 +32,7 @@ import com.example.model.SeatStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.model.WaitingGuest
 import com.example.ui.screens.AuditoriumSeatsScreen
 import com.example.ui.screens.TeamManagementScreen
 import com.example.ui.screens.applyAuditoriumPinchZoom
@@ -234,6 +237,9 @@ class AuditoriumSeatsTest {
             seatNames = mapOf(
                 "A1_1" to "María López",
                 "A15_1" to "Carlos Mendoza"
+            ),
+            waitingGuests = listOf(
+                WaitingGuest(id = "wg_1", name = "Elena Cruz", status = SeatStatus.VISIT)
             )
         )
         assertEquals(Intent.ACTION_SEND, shareIntent.action)
@@ -254,6 +260,8 @@ class AuditoriumSeatsTest {
         assertTrue(shareBody.contains("A1-1: María López"))
         assertTrue(shareBody.contains("Visitas identificadas (1):"))
         assertTrue(shareBody.contains("A15-1: Carlos Mendoza"))
+        assertTrue(shareBody.contains("En espera en puerta (1):"))
+        assertTrue(shareBody.contains("[Visita] Elena Cruz"))
         dummyPdf.delete()
 
         // Open custom Reset confirmation modal and confirm reset
@@ -384,6 +392,8 @@ class AuditoriumSeatsTest {
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
+        composeTestRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("authorized_member_card_colab@gmail.com"))
         composeTestRule.onNodeWithTag("toggle_auditorium_permission_colab@gmail.com")
             .performScrollTo()
             .assertIsDisplayed()
@@ -588,12 +598,20 @@ class AuditoriumSeatsTest {
         val rawNames = mapOf(
             "A2_5" to "  María   López  ",
             "A4_2" to "  Carlos   Mendoza ",
-            "B1_2" to "Should Be Pruned"
+            "B1_2" to "  Pedro   Salas ",
+            "B1_3" to "Should Be Pruned"
         )
         val json = AuditoriumConfig.serializeStateToJson(statuses, rawNames)
         val restored = AuditoriumConfig.deserializeStateFromJson(json)
         assertEquals(statuses, restored.seatStatuses)
-        assertEquals(mapOf("A2_5" to "María López", "A4_2" to "Carlos Mendoza"), restored.seatNames)
+        assertEquals(
+            mapOf(
+                "A2_5" to "María López",
+                "A4_2" to "Carlos Mendoza",
+                "B1_2" to "Pedro Salas"
+            ),
+            restored.seatNames
+        )
         assertEquals(1, AuditoriumConfig.namedFriendsList(restored.seatStatuses, restored.seatNames).size)
         assertEquals(1, AuditoriumConfig.namedVisitsList(restored.seatStatuses, restored.seatNames).size)
 
@@ -672,5 +690,243 @@ class AuditoriumSeatsTest {
         assertEquals(1, AuditoriumPdfPrinter.friendsPageCount(2))
         assertEquals(1, AuditoriumPdfPrinter.friendsPageCount(66))
         assertEquals(2, AuditoriumPdfPrinter.friendsPageCount(67))
+    }
+
+    @Test
+    fun `door waiting queue serializes persists and assigns to seat atomically`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store1 = AuditoriumSeatStore(context)
+        store1.resetAll()
+
+        val maria = store1.addWaitingGuest("  María   López ", SeatStatus.FRIENDS)
+        val carlos = store1.addWaitingGuest("Carlos Mendoza", SeatStatus.VISIT)
+        assertTrue(maria != null && carlos != null)
+        assertEquals("María López", maria?.name)
+        assertEquals(SeatStatus.FRIENDS, maria?.status)
+        assertEquals(SeatStatus.VISIT, carlos?.status)
+
+        // Blank or non-guest statuses are ignored
+        assertEquals(null, store1.addWaitingGuest("   ", SeatStatus.FRIENDS))
+        assertEquals(null, store1.addWaitingGuest("Alguien", SeatStatus.OCCUPIED))
+
+        // Persists across store instances
+        val store2 = AuditoriumSeatStore(context)
+        assertEquals(2, store2.waitingGuests.value.size)
+
+        // Assigning moves guest from waiting queue onto the target chair
+        val assigned = store2.assignWaitingGuestToSeat(maria!!.id, "A3_2")
+        assertEquals("María López", assigned?.name)
+        assertEquals(SeatStatus.FRIENDS, store2.seatStatuses.value["A3_2"])
+        assertEquals("María López", store2.seatNames.value["A3_2"])
+        assertEquals(1, store2.waitingGuests.value.size)
+        assertEquals(carlos!!.id, store2.waitingGuests.value.first().id)
+
+        // JSON round trip includes _queue and legacy JSON without _queue stays valid
+        val json = AuditoriumConfig.serializeStateToJson(
+            store2.seatStatuses.value,
+            store2.seatNames.value,
+            store2.waitingGuests.value
+        )
+        val restored = AuditoriumConfig.deserializeStateFromJson(json)
+        assertEquals(1, restored.waitingGuests.size)
+        assertEquals("Carlos Mendoza", restored.waitingGuests.first().name)
+        assertEquals(SeatStatus.VISIT, restored.waitingGuests.first().status)
+
+        val legacy = AuditoriumConfig.deserializeStateFromJson("""{"A1_1":"OCCUPIED"}""")
+        assertTrue(legacy.waitingGuests.isEmpty())
+        assertEquals(SeatStatus.OCCUPIED, legacy.seatStatuses["A1_1"])
+
+        store2.resetAll(clearWaitingQueue = true)
+        assertTrue(store2.waitingGuests.value.isEmpty())
+    }
+
+    @Test
+    fun `door check in registers guests assigns via map tap handles overwrite and supports long press picker`() {
+        var currentQueue = emptyList<WaitingGuest>()
+        composeTestRule.setContent {
+            var statuses by remember { mutableStateOf(mapOf("B1_1" to SeatStatus.OCCUPIED)) }
+            var names by remember { mutableStateOf(emptyMap<String, String>()) }
+            var queue by remember { mutableStateOf(emptyList<WaitingGuest>()) }
+            currentQueue = queue
+            RedEvangelismoTheme {
+                AuditoriumSeatsScreen(
+                    seatStatuses = statuses,
+                    seatNames = names,
+                    waitingGuests = queue,
+                    canEdit = true,
+                    onCycleSeat = { id -> statuses = AuditoriumConfig.cycleSeat(statuses, id) },
+                    onSetSeatStatus = { id, status, name ->
+                        statuses = AuditoriumConfig.setSeatStatus(statuses, id, status)
+                        names = if (status.supportsGuestName && !name.isNullOrBlank()) {
+                            names + (id to name.trim())
+                        } else {
+                            names - id
+                        }
+                    },
+                    onAddWaitingGuest = { name, status ->
+                        val (next, added) = AuditoriumConfig.addWaitingGuest(currentQueue, name, status)
+                        if (added != null) {
+                            currentQueue = next
+                            queue = next
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onRemoveWaitingGuest = { guestId ->
+                        val next = AuditoriumConfig.removeWaitingGuest(currentQueue, guestId)
+                        currentQueue = next
+                        queue = next
+                    },
+                    onAssignWaitingGuest = { guestId, seatId ->
+                        val guest = currentQueue.firstOrNull { it.id == guestId } ?: return@AuditoriumSeatsScreen
+                        statuses = AuditoriumConfig.setSeatStatus(statuses, seatId, guest.status)
+                        names = names + (seatId to guest.name)
+                        val next = AuditoriumConfig.removeWaitingGuest(currentQueue, guestId)
+                        currentQueue = next
+                        queue = next
+                    },
+                    onSetRowStatus = { row, status -> statuses = AuditoriumConfig.setRowStatus(statuses, row, status) },
+                    onCycleRow = { row -> statuses = AuditoriumConfig.cycleRowStatus(statuses, row) },
+                    onResetAll = {
+                        statuses = emptyMap()
+                        names = emptyMap()
+                        currentQueue = emptyList()
+                        queue = emptyList()
+                    },
+                    onBack = {}
+                )
+            }
+        }
+
+        // Open door check-in dialog and register a Friend and a Visit
+        composeTestRule.onNodeWithTag("door_open_checkin_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("door_checkin_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("door_type_friends").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("door_name_input").performScrollTo().performTextInput("María López")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("door_add_guest_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("door_type_visit").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("door_name_input").performScrollTo().performTextInput("Carlos Mendoza")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("door_add_guest_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        val maria = currentQueue.firstOrNull { it.name == "María López" }
+            ?: error("María López not found in queue: $currentQueue")
+        val carlos = currentQueue.firstOrNull { it.name == "Carlos Mendoza" }
+            ?: error("Carlos Mendoza not found in queue: $currentQueue")
+
+        // Start assigning María from the check-in dialog
+        composeTestRule.onNodeWithTag("door_assign_guest_${maria.id}").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("door_checkin_dialog").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("auditorium_assignment_banner").performScrollTo().assertIsDisplayed()
+
+        // Tapping occupied chair B1_1 asks confirmation before replacing
+        composeTestRule.onNodeWithTag("auditorium_seat_B1_1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_confirm_overwrite_assign_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auditorium_cancel_overwrite_assign_button").performClick()
+        composeTestRule.onNodeWithTag("auditorium_assignment_banner").performScrollTo().assertIsDisplayed()
+
+        // Tapping available chair A3_2 assigns María directly and removes her from queue
+        composeTestRule.onNodeWithTag("auditorium_seat_A3_2").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_assignment_banner").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("friend_seat_chip_A3_2").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("A3-2 · María López").assertExists()
+        assertEquals(listOf(carlos.id), currentQueue.map { it.id })
+
+        // Long-press free chair B2_4 -> pick waiting guest Carlos directly from the picker strip
+        composeTestRule.onNodeWithTag("auditorium_seat_B2_4")
+            .performScrollTo()
+            .performTouchInput { longClick() }
+        composeTestRule.onNodeWithTag("auditorium_seat_action_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("seat_picker_waiting_${carlos.id}").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_seat_action_dialog").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("visit_seat_chip_B2_4").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("B2-4 · Carlos Mendoza").assertExists()
+        assertTrue(currentQueue.isEmpty())
+    }
+
+    @Test
+    fun `read only user sees waiting queue names without register button`() {
+        composeTestRule.setContent {
+            RedEvangelismoTheme {
+                AuditoriumSeatsScreen(
+                    seatStatuses = emptyMap(),
+                    waitingGuests = listOf(
+                        WaitingGuest(id = "wg_10", name = "Lucía Romero", status = SeatStatus.VISIT)
+                    ),
+                    canEdit = false,
+                    onCycleSeat = {},
+                    onSetRowStatus = { _, _ -> },
+                    onCycleRow = {},
+                    onResetAll = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("auditorium_door_queue_banner").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("door_open_checkin_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("waiting_guest_chip_wg_10").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("auditorium_named_visits_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("unassigned_visit_chip_wg_10").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin asiento asignado · Lucía Romero").assertExists()
+    }
+
+    @Test
+    fun `unassigned door friends and visits always appear in bottom lists until assigned`() {
+        var currentQueue = listOf(
+            WaitingGuest(id = "wg_f1", name = "Ana Sofía", status = SeatStatus.FRIENDS),
+            WaitingGuest(id = "wg_v1", name = "Pedro Ruiz", status = SeatStatus.VISIT)
+        )
+        composeTestRule.setContent {
+            var statuses by remember { mutableStateOf(emptyMap<String, SeatStatus>()) }
+            var names by remember { mutableStateOf(emptyMap<String, String>()) }
+            var queue by remember { mutableStateOf(currentQueue) }
+            RedEvangelismoTheme {
+                AuditoriumSeatsScreen(
+                    seatStatuses = statuses,
+                    seatNames = names,
+                    waitingGuests = queue,
+                    canEdit = true,
+                    onCycleSeat = {},
+                    onAssignWaitingGuest = { guestId, seatId ->
+                        val guest = currentQueue.firstOrNull { it.id == guestId } ?: return@AuditoriumSeatsScreen
+                        statuses = AuditoriumConfig.setSeatStatus(statuses, seatId, guest.status)
+                        names = names + (seatId to guest.name)
+                        val next = AuditoriumConfig.removeWaitingGuest(currentQueue, guestId)
+                        currentQueue = next
+                        queue = next
+                    },
+                    onSetRowStatus = { _, _ -> },
+                    onCycleRow = {},
+                    onResetAll = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        // Both cards appear even when zero seats have been assigned yet
+        composeTestRule.onNodeWithTag("auditorium_named_friends_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("unassigned_friend_chip_wg_f1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin asiento asignado · Ana Sofía").assertExists()
+
+        composeTestRule.onNodeWithTag("auditorium_named_visits_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("unassigned_visit_chip_wg_v1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin asiento asignado · Pedro Ruiz").assertExists()
+
+        // Tapping unassigned chip in bottom list starts seat assignment mode
+        composeTestRule.onNodeWithTag("unassigned_friend_chip_wg_f1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("auditorium_assignment_banner").performScrollTo().assertIsDisplayed()
+
+        // Assigning Ana Sofía moves her chip to seat A1-1 and keeps Pedro Ruiz as unassigned
+        composeTestRule.onNodeWithTag("auditorium_seat_A1_1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("unassigned_friend_chip_wg_f1").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("friend_seat_chip_A1_1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("A1-1 · Ana Sofía").assertExists()
+        composeTestRule.onNodeWithTag("unassigned_visit_chip_wg_v1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin asiento asignado · Pedro Ruiz").assertExists()
     }
 }
